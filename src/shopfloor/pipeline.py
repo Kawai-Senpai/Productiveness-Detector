@@ -84,6 +84,8 @@ class Pipeline:
         # best (largest) crop per track for report thumbnails:
         # track_id -> (area, BGR crop)
         self.snapshots: dict[int, tuple[int, np.ndarray]] = {}
+        # whole-scene staffing: per-frame (frame_index, headcount, scene_state)
+        self.scene_raw: list[tuple[int, int, str]] = []
 
     def _rank(self, label: str) -> int:
         return self._priority.get(label, len(self._priority) + 1)
@@ -126,11 +128,21 @@ class Pipeline:
         m = to_floor(np.array([[px, py]]), self.floor_matrix)[0]
         return float(m[0]), float(m[1])
 
-    def _in_work_zone(self, px: float, py: float) -> bool:
+    def _zone_at(self, px: float, py: float) -> str | None:
+        """Kind of zone the point falls in: "work" | "walkway" | "neutral",
+        or None if outside every zone. Work wins over walkway/neutral on
+        overlap so a marked workstation is never masked out."""
+        hit = None
         for z in self.p.zones:
-            if z.kind == "work" and z.contains(px, py):
-                return True
-        return False
+            if z.contains(px, py):
+                if z.kind == "work":
+                    return "work"
+                if hit is None or z.kind == "neutral":
+                    hit = z.kind
+        return hit
+
+    def _in_work_zone(self, px: float, py: float) -> bool:
+        return self._zone_at(px, py) == "work"
 
     # ---- event span bookkeeping -------------------------------------
     def _mark_event(self, track_id: int, kind: str, active: bool, ts: float):
@@ -195,7 +207,7 @@ class Pipeline:
                 tracker=tracker_cfg,
                 classes=[PERSON_CLASS],
                 conf=self.t.conf,
-                imgsz=self.t.imgsz,
+                imgsz=self.t.effective_imgsz(),
                 verbose=False,
             )[0]
 
@@ -206,6 +218,20 @@ class Pipeline:
             if boxes is not None and boxes.id is not None:
                 coords = boxes.xyxy.cpu().numpy()
                 ids = boxes.id.int().cpu().tolist()
+
+                # Neutral zones are "ignore regions": people whose foot point
+                # falls inside one are dropped from classification, grouping,
+                # annotation and the whole-floor headcount. Filter them first so
+                # every later pass (and the headcount below) sees only kept ids.
+                kept = []
+                for box, tid in zip(coords, ids):
+                    x1, y1, x2, y2 = map(float, box)
+                    fx, fy = foot_point(x1, y1, x2, y2)
+                    if self._zone_at(fx, fy) == "neutral":
+                        continue
+                    kept.append((box, tid))
+                coords = np.array([b for b, _ in kept]) if kept else np.empty((0, 4))
+                ids = [t for _, t in kept]
 
                 # First pass: geometry, speed, motion, per-track base state.
                 for box, tid in zip(coords, ids):
@@ -250,18 +276,22 @@ class Pipeline:
                     if active:
                         st.idle_since = ts
                     idle_dur = ts - st.idle_since
-                    in_zone = self._in_work_zone(fx, fy)
+                    zone_kind = self._zone_at(fx, fy)   # "work"|"walkway"|None
+                    in_zone = zone_kind == "work"
+                    in_walkway = zone_kind == "walkway"
 
-                    # trajectory (repeated movement) — needs floor metres
+                    # trajectory (repeated movement) — needs floor metres. A
+                    # walkway is where movement is expected, so never flag
+                    # repeated/milling there.
                     repeated = False
-                    if fl is not None and len(st.floor_history) >= 3:
+                    if (fl is not None and len(st.floor_history) >= 3
+                            and not in_zone and not in_walkway):
                         tm = trajectory_metrics(np.array(st.floor_history))
                         repeated = (tm["path_length"] > self.t.traj_min_path_m
-                                    and tm["efficiency"] < self.t.traj_max_efficiency
-                                    and not in_zone)
+                                    and tm["efficiency"] < self.t.traj_max_efficiency)
 
                     st._ctx = (x1, y1, x2, y2, fx, fy, box_h, in_zone, active,
-                               idle_dur, moving_fast, repeated, motion)
+                               idle_dur, moving_fast, repeated, motion, in_walkway)
 
                 # Second pass: grouping (needs all floor points this frame).
                 group_ids = self._grouped_ids(floor_pts, ts, tracks) if floor_pts else set()
@@ -279,11 +309,12 @@ class Pipeline:
                 for box, tid in zip(coords, ids):
                     st = tracks[tid]
                     (x1, y1, x2, y2, fx, fy, box_h, in_zone, active,
-                     idle_dur, moving_fast, repeated, motion) = st._ctx
+                     idle_dur, moving_fast, repeated, motion, in_walkway) = st._ctx
 
                     # collect candidate labels from every source
                     candidates = [self._base_state(in_zone, active, idle_dur,
-                                                    moving_fast, repeated)]
+                                                    moving_fast, repeated,
+                                                    in_walkway)]
                     if tid in group_ids:
                         candidates.append(states.GROUP_INTERACTION)
                     if tid in phone_ids:
@@ -330,8 +361,19 @@ class Pipeline:
                         if crop.size:
                             self.snapshots[tid] = (box_area, crop.copy())
 
+            # whole-scene staffing: count the people kept this frame (tracked,
+            # neutral-zone people already excluded) and label the scene.
+            if self.p.scene.enabled:
+                headcount = len(frame_tracks)
+                scene_state = (states.SCENE_STAFFED
+                               if headcount >= self.p.scene.expected_people
+                               else states.SCENE_UNDERSTAFFED)
+                self.scene_raw.append((frame_index, headcount, scene_state))
+
             if draw:
                 self._annotate(frame, frame_tracks)
+                if self.p.scene.enabled and self.scene_raw:
+                    self._annotate_scene(frame, self.scene_raw[-1])
 
             yield FrameResult(frame_index, ts, frame, frame_tracks,
                               (frame_index - start + 1) / span)
@@ -342,12 +384,24 @@ class Pipeline:
 
     # ---- classification ---------------------------------------------
     def _base_state(self, in_zone, active, idle_dur, moving_fast,
-                    repeated) -> str:
-        """Zone/movement-derived base state (before group/phone/pose)."""
+                    repeated, in_walkway=False) -> str:
+        """Zone/movement-derived base state (before group/phone/pose).
+
+        Walkways are corridors where passing through is expected: moving there
+        is plain TRANSIT (never flagged as milling), but standing still past
+        the off-zone idle timer still reads as IDLE — unless a higher-priority
+        label (GROUP_INTERACTION, POSSIBLE_PHONE, …) overrides it later.
+        """
         if in_zone:
             if active or idle_dur < self.t.idle_seconds:
                 return states.WORKING
             return states.WAITING
+        if in_walkway:
+            if moving_fast or active:
+                return states.TRANSIT
+            if idle_dur >= self.t.offzone_idle_seconds:
+                return states.IDLE
+            return states.UNKNOWN
         if moving_fast:
             return states.REPEATED_MOVEMENT if repeated else states.TRANSIT
         if idle_dur >= self.t.offzone_idle_seconds:
@@ -375,7 +429,8 @@ class Pipeline:
             if crop.size == 0:
                 continue
             res = self._pose_model(crop, conf=self.p.pose.conf,
-                                   imgsz=640, verbose=False)[0]
+                                   imgsz=self.t.effective_sub_imgsz(),
+                                   verbose=False)[0]
             if res.keypoints is None or len(res.keypoints) == 0:
                 if self._pose_engine:
                     self._pose_engine.reset_track(tid)
@@ -435,7 +490,8 @@ class Pipeline:
             if crop.size == 0:
                 continue
             up = cv2.resize(crop, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
-            res = self._phone_model(up, classes=[CELLPHONE_CLASS], imgsz=640,
+            res = self._phone_model(up, classes=[CELLPHONE_CLASS],
+                                    imgsz=self.t.effective_sub_imgsz(),
                                     conf=self.t.phone_conf, verbose=False)[0]
             has_phone = res.boxes is not None and len(res.boxes) > 0
             st = tracks[tid]
@@ -461,11 +517,23 @@ class Pipeline:
                 cv2.circle(frame, (int(kp[i, 0]), int(kp[i, 1])), 3,
                            (0, 255, 255), -1)
 
+    _ZONE_COLORS = {"work": (255, 180, 0), "walkway": (160, 160, 160),
+                    "neutral": (90, 90, 90)}
+
     def _annotate(self, frame, frame_tracks):
         for z in self.p.zones:
-            col = (255, 180, 0) if z.kind == "work" else (120, 120, 120)
-            cv2.rectangle(frame, (z.x, z.y), (z.x + z.w, z.y + z.h), col, 2)
-            cv2.putText(frame, z.name, (z.x + 3, z.y + 18),
+            col = self._ZONE_COLORS.get(z.kind, (120, 120, 120))
+            pts = z.points or [[z.x, z.y], [z.x + z.w, z.y],
+                               [z.x + z.w, z.y + z.h], [z.x, z.y + z.h]]
+            poly = np.asarray(pts, dtype=np.int32).reshape(-1, 1, 2)
+            # neutral = ignore region: dashed-looking thin outline + shaded fill
+            if z.kind == "neutral":
+                ov = frame.copy()
+                cv2.fillPoly(ov, [poly], col)
+                cv2.addWeighted(ov, 0.25, frame, 0.75, 0, frame)
+            cv2.polylines(frame, [poly], True, col, 2)
+            label = z.name if z.kind == "work" else f"{z.name} [{z.kind}]"
+            cv2.putText(frame, label, (z.x + 3, z.y + 18),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.5, col, 1)
         for tid, info in frame_tracks.items():
             x1, y1, x2, y2 = info["box"]
@@ -478,6 +546,77 @@ class Pipeline:
             kp = info.get("keypoints")
             if kp is not None and self.p.pose.draw_skeleton:
                 self._draw_skeleton(frame, kp, col)
+
+    def _annotate_scene(self, frame, scene_rec):
+        """Draw a floor-wide staffing banner across the top of the frame."""
+        _, headcount, scene_state = scene_rec
+        col = states.SCENE_COLORS.get(scene_state, (160, 160, 160))
+        w = frame.shape[1]
+        bar_h = max(28, w // 40)
+        overlay = frame.copy()
+        cv2.rectangle(overlay, (0, 0), (w, bar_h), col, -1)
+        cv2.addWeighted(overlay, 0.55, frame, 0.45, 0, frame)
+        txt = (f"SCENE: {scene_state}  |  people {headcount} "
+               f"/ expected {self.p.scene.expected_people}")
+        fs = max(0.6, w / 1600.0)
+        cv2.putText(frame, txt, (10, int(bar_h * 0.72)),
+                    cv2.FONT_HERSHEY_SIMPLEX, fs, (255, 255, 255),
+                    max(1, int(fs * 2)), cv2.LINE_AA)
+
+    # ---- whole-scene staffing ---------------------------------------
+    def _scene_smoothed(self) -> tuple[list[int], list[str]]:
+        """Smoothed (frames, scene_states) using the scene's own window."""
+        from .smoothing import SmoothingConfig, smooth_track
+        if not self.scene_raw:
+            return [], []
+        frames = [f for f, _, _ in self.scene_raw]
+        raw = [s for _, _, s in self.scene_raw]
+        cfg = SmoothingConfig(
+            enabled=True,
+            median_window=self.p.scene.median_window,
+            min_state_seconds=self.p.scene.min_state_seconds,
+        )
+        return frames, smooth_track(frames, raw, self.p.fps, cfg)
+
+    def scene_timeline_df(self) -> pd.DataFrame:
+        """Per-frame scene record with both raw and smoothed staffing state."""
+        if not self.scene_raw:
+            return pd.DataFrame(columns=["time_s", "headcount", "expected",
+                                         "scene_state_raw", "scene_state"])
+        frames, sm = self._scene_smoothed()
+        rows = []
+        for (fi, hc, raw), smooth in zip(self.scene_raw, sm):
+            rows.append([round(fi / self.p.fps, 2), hc,
+                         self.p.scene.expected_people, raw, smooth])
+        return pd.DataFrame(rows, columns=["time_s", "headcount", "expected",
+                                           "scene_state_raw", "scene_state"])
+
+    def scene_segments(self) -> list[dict]:
+        """Contiguous smoothed staffing segments (understaffed/staffed spans)."""
+        from .smoothing import segments_from_states
+        frames, sm = self._scene_smoothed()
+        return list(segments_from_states(frames, sm, self.p.fps))
+
+    def scene_summary(self) -> dict:
+        """Totals: seconds and % staffed vs understaffed (from smoothed states)."""
+        frames, sm = self._scene_smoothed()
+        if not sm:
+            return {}
+        per = 1.0 / self.p.fps
+        from collections import Counter
+        c = Counter(sm)
+        staffed = c.get(states.SCENE_STAFFED, 0) * per
+        under = c.get(states.SCENE_UNDERSTAFFED, 0) * per
+        total = staffed + under
+        return {
+            "expected_people": self.p.scene.expected_people,
+            "staffed_s": round(staffed, 1),
+            "understaffed_s": round(under, 1),
+            "understaffed_pct": round(100 * under / total, 1) if total else None,
+            "understaffed_segments": len(
+                [s for s in self.scene_segments()
+                 if s["state"] == states.SCENE_UNDERSTAFFED]),
+        }
 
     # ---- CSV export --------------------------------------------------
     def timeline_df(self) -> pd.DataFrame:
@@ -545,10 +684,27 @@ class Pipeline:
         return pd.DataFrame(rows)
 
 
+def make_run_dir(profile: Profile, base: Path | None = None) -> Path:
+    """A unique per-run output folder: ``output/<video-stem>_<timestamp>/``.
+
+    Each analysis run gets its own directory so results never overwrite an
+    earlier run. Returns the created path.
+    """
+    from datetime import datetime
+    base = base or paths.OUTPUT_DIR
+    stem = Path(profile.video_path).stem or "run"
+    stem = "".join(c if c.isalnum() or c in "._-" else "_" for c in stem)[:60]
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    run = base / f"{stem}_{stamp}"
+    run.mkdir(parents=True, exist_ok=True)
+    return run
+
+
 def analyze(profile: Profile, output_dir: Path | None = None,
             write_video: bool = True, progress_cb=None) -> dict:
-    """Headless run: process the range and write all outputs. Returns paths."""
-    out = output_dir or paths.OUTPUT_DIR
+    """Headless run: process the range and write all outputs to a unique
+    per-run folder under ``output/``. Returns paths (including ``output_dir``)."""
+    out = output_dir or make_run_dir(profile)
     out.mkdir(parents=True, exist_ok=True)
     pipe = Pipeline(profile)
 
@@ -574,13 +730,20 @@ def analyze(profile: Profile, output_dir: Path | None = None,
     sm = pipe.summary_df(); sm.to_csv(out / "track_summary.csv", index=False)
     pipe.smoothed_summary_df().to_csv(out / "track_summary_smoothed.csv",
                                       index=False)
+    scene_csv = None
+    if profile.scene.enabled:
+        scene_csv = out / "scene_timeline.csv"
+        pipe.scene_timeline_df().to_csv(scene_csv, index=False)
     from .report import build_report
-    report_path = build_report(pipe, profile, out / "report.html", ev)
+    report_path = build_report(pipe, profile, out / "report.html", ev,
+                               video_name="annotated.mp4" if write_video else None)
     return {
+        "output_dir": str(out),
         "annotated": str(out / "annotated.mp4") if write_video else None,
         "timeline": str(out / "timeline.csv"),
         "events": str(out / "events.csv"),
         "summary": str(out / "track_summary.csv"),
+        "scene": str(scene_csv) if scene_csv else None,
         "report": str(report_path),
         "seconds": round(time.time() - t0, 1),
     }
@@ -589,16 +752,27 @@ def analyze(profile: Profile, output_dir: Path | None = None,
 def main():
     import argparse
 
-    from .profile import load_profile, new_profile
+    from .profile import new_profile
+    from . import preset as preset_mod
 
     ap = argparse.ArgumentParser(description="Run shop-floor activity analysis.")
     ap.add_argument("video")
+    ap.add_argument("--preset", default=None,
+                    help="named preset with settings/zones (default: last used)")
     ap.add_argument("--start", type=int, default=None)
     ap.add_argument("--end", type=int, default=None)
     ap.add_argument("--no-video", action="store_true")
     args = ap.parse_args()
 
-    profile = load_profile(args.video)
+    name = args.preset or preset_mod.get_last_preset()
+    profile = None
+    if name:
+        try:
+            profile, _ = preset_mod.load_preset(name)
+            profile.video_path = str(Path(args.video).resolve())
+            print(f"Using preset '{name}'.")
+        except Exception as e:
+            print(f"Could not load preset '{name}': {e}")
     if profile is None:
         cap = cv2.VideoCapture(args.video)
         fps = cap.get(cv2.CAP_PROP_FPS) or 18.0
@@ -606,8 +780,9 @@ def main():
         h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
         cap.release()
         profile = new_profile(args.video, fps, w, h)
-        print("No profile found; running with defaults and NO zones "
-              "(everything will be off-zone). Use the admin GUI to mark zones.")
+        print("No preset found; running with defaults and NO zones "
+              "(everything will be off-zone). Use the admin GUI to mark zones "
+              "and save a preset.")
     if args.start is not None:
         profile.process_range.start_frame = args.start
     if args.end is not None:

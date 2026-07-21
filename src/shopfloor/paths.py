@@ -21,8 +21,8 @@ ROOT = Path(__file__).resolve().parents[2]
 
 MODELS_DIR = ROOT / "models"
 OUTPUT_DIR = ROOT / "output"
-PROFILES_DIR = ROOT / "profiles"
-DATA_DIR = ROOT / "data"           # app storage (sqlite etc.)
+PRESETS_DIR = ROOT / "presets"     # named, global settings bundles
+DATA_DIR = ROOT / "data"           # app storage (app_state.json, sqlite etc.)
 INPUTS_DIR = ROOT / "tests" / "inputs"
 CACHE_DIR = ROOT / ".cache"
 
@@ -35,7 +35,7 @@ def _ensure_dirs() -> None:
     for d in (
         MODELS_DIR,
         OUTPUT_DIR,
-        PROFILES_DIR,
+        PRESETS_DIR,
         DATA_DIR,
         CACHE_DIR,
         _ULTRA_DIR,

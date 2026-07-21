@@ -19,18 +19,30 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog,
-    QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
-    QProgressBar, QPushButton, QSlider, QSpinBox, QTableView, QTabWidget,
-    QVBoxLayout, QWidget, QAbstractItemView,
+    QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
+    QMessageBox, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSlider,
+    QSpinBox, QSplitter, QTableView, QTabWidget, QVBoxLayout, QWidget,
+    QAbstractItemView,
 )
 
-from . import paths
+
+def _scrollable(inner: QWidget) -> QScrollArea:
+    """Wrap a widget in a vertical scroll area so tall content is never clipped
+    on short screens. The inner widget keeps its natural width and grows/shrinks
+    with the viewport horizontally."""
+    scroll = QScrollArea()
+    scroll.setWidgetResizable(True)
+    scroll.setFrameShape(QScrollArea.NoFrame)
+    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+    scroll.setWidget(inner)
+    return scroll
+
+from . import paths, preset
 from .gui_canvas import MODE_FLOOR, MODE_ZONE, FrameCanvas
 from .gui_tabs import PosesTab, PriorityTab
 from .gui_worker import AnalysisWorker
 from .pose_rules import PoseRule
-from .profile import (Profile, Thresholds, load_profile, new_profile,
-                      video_key_for)
+from .profile import Profile, new_profile
 
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex  # noqa: E402
@@ -112,26 +124,136 @@ class AdminWindow(QWidget):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Shop-floor Activity — Admin")
+        # A comfortable default, but allow the window to shrink well below it;
+        # every tab scrolls, so nothing is lost on small screens.
+        self.setMinimumSize(720, 480)
         self.resize(1280, 820)
         self.profile: Profile | None = None
         self.video_path: str | None = None
         self.total_frames = 0
         self.worker: AnalysisWorker | None = None
 
+        # recent video paths (persisted with the preset)
+        self.recent_videos: list[str] = []
+
         self.tabs = QTabWidget()
-        self.tabs.addTab(self._build_setup_tab(), "Setup")
+        self.tabs.addTab(_scrollable(self._build_setup_tab()), "Setup")
         self.poses_tab = PosesTab(self._current_frame)
         self.priority_tab = PriorityTab()
-        self.tabs.addTab(self.poses_tab, "Poses")
-        self.tabs.addTab(self.priority_tab, "Priority")
-        self.tabs.addTab(self._build_run_tab(), "Run / Review")
+        self.tabs.addTab(_scrollable(self.poses_tab), "Poses")
+        self.tabs.addTab(_scrollable(self.priority_tab), "Priority")
+        self.tabs.addTab(_scrollable(self._build_run_tab()), "Run / Review")
 
         root = QVBoxLayout(self)
+        root.addWidget(self._build_preset_bar())
         root.addWidget(self.tabs)
+
+        # auto-load the last-used global preset on startup
+        self._autoload_preset()
 
     def _current_frame(self):
         """Return the frame currently shown on the setup canvas (for the tester)."""
         return getattr(self.canvas, "_frame", None)
+
+    # =================================================================
+    # GLOBAL PRESET BAR
+    # =================================================================
+    def _build_preset_bar(self) -> QWidget:
+        """Top strip: one global preset (all settings + zones + video list) that
+        can be saved, loaded, and auto-loaded on startup."""
+        bar = QWidget()
+        row = QHBoxLayout(bar)
+        row.setContentsMargins(8, 6, 8, 6)
+        row.addWidget(QLabel("Preset:"))
+        self.cb_preset = QComboBox()
+        self.cb_preset.setMinimumWidth(180)
+        self._refresh_preset_list()
+        row.addWidget(self.cb_preset)
+        btn_load = QPushButton("Load")
+        btn_load.clicked.connect(self._load_selected_preset)
+        row.addWidget(btn_load)
+        row.addSpacing(12)
+        row.addWidget(QLabel("Save as:"))
+        self.ed_preset_name = QLineEdit()
+        self.ed_preset_name.setPlaceholderText("preset name")
+        self.ed_preset_name.setMaximumWidth(180)
+        self.ed_preset_name.returnPressed.connect(self._save_preset_as)
+        row.addWidget(self.ed_preset_name)
+        btn_save = QPushButton("Save preset")
+        btn_save.clicked.connect(self._save_preset_as)
+        row.addWidget(btn_save)
+        btn_del = QPushButton("Delete")
+        btn_del.clicked.connect(self._delete_selected_preset)
+        row.addWidget(btn_del)
+        row.addStretch()
+        self.lbl_preset = QLabel("no preset loaded")
+        self.lbl_preset.setStyleSheet("color:#888;")
+        row.addWidget(self.lbl_preset)
+        bar.setStyleSheet("QWidget{background:rgba(127,127,127,0.08);}")
+        return bar
+
+    def _refresh_preset_list(self):
+        names = preset.list_presets()
+        self.cb_preset.clear()
+        self.cb_preset.addItems(names)
+        return names
+
+    def _save_preset_as(self):
+        name = self.ed_preset_name.text().strip()
+        if not name:
+            name = self.cb_preset.currentText().strip()
+        if not name:
+            QMessageBox.warning(self, "Name needed",
+                                "Type a name to save this preset as.")
+            return
+        # a preset needs the current settings; collect them if a video is open,
+        # else save whatever profile we have (or a fresh default).
+        prof = self._collect_profile() if self.profile else new_profile("", 18.0, 1920, 1080)
+        path = preset.save_preset(name, prof, self.recent_videos)
+        self._refresh_preset_list()
+        self.cb_preset.setCurrentText(name)
+        self.lbl_preset.setText(f"preset: {name} (saved)")
+        QMessageBox.information(self, "Preset saved", f"Saved global preset:\n{path}")
+
+    def _load_selected_preset(self):
+        name = self.cb_preset.currentText().strip()
+        if not name:
+            return
+        self._apply_preset(name, announce=True)
+
+    def _apply_preset(self, name: str, announce: bool = False):
+        try:
+            prof, recent = preset.load_preset(name)
+        except Exception as e:
+            if announce:
+                QMessageBox.critical(self, "Preset", f"Could not load '{name}':\n{e}")
+            return
+        self.profile = prof
+        self.recent_videos = list(recent)
+        preset.set_last_preset(name)
+        # if the preset remembers videos, offer to open the first available one
+        vid = next((v for v in self.recent_videos if v and Path(v).exists()), None)
+        if vid and (self.video_path is None):
+            self._open_video_meta(vid)
+        self._apply_profile_to_ui()
+        if self.video_path:
+            self.seek_frame(self.frame_slider.value())
+        self.lbl_preset.setText(f"preset: {name} (loaded)")
+
+    def _delete_selected_preset(self):
+        name = self.cb_preset.currentText().strip()
+        if not name:
+            return
+        if QMessageBox.question(self, "Delete preset",
+                                f"Delete preset '{name}'?") == QMessageBox.Yes:
+            preset.delete_preset(name)
+            self._refresh_preset_list()
+            self.lbl_preset.setText("preset deleted")
+
+    def _autoload_preset(self):
+        name = preset.get_last_preset()
+        if name:
+            self._apply_preset(name, announce=False)
 
     # =================================================================
     # SETUP TAB
@@ -139,20 +261,22 @@ class AdminWindow(QWidget):
     def _build_setup_tab(self) -> QWidget:
         w = QWidget()
         layout = QHBoxLayout(w)
+        layout.setContentsMargins(0, 0, 0, 0)
 
         self.canvas = FrameCanvas()
 
         # ---- right control column ----
         controls = QVBoxLayout()
 
-        # video / profile
-        vg = QGroupBox("Video & profile")
+        # video (all settings persist via the global Preset bar at the top)
+        vg = QGroupBox("Video")
         vgl = QVBoxLayout(vg)
         self.lbl_video = QLabel("No video loaded")
         self.lbl_video.setWordWrap(True)
         btn_open = QPushButton("Open video…")
         btn_open.clicked.connect(self.open_video)
         self.lbl_profile = QLabel("")
+        self.lbl_profile.setWordWrap(True)
         vgl.addWidget(btn_open)
         vgl.addWidget(self.lbl_video)
         vgl.addWidget(self.lbl_profile)
@@ -178,17 +302,39 @@ class AdminWindow(QWidget):
         self.kind_box.addItems(["work", "walkway", "neutral"])
         self.kind_box.currentTextChanged.connect(
             lambda t: setattr(self.canvas, "zone_kind", t))
-        row = QHBoxLayout()
-        btn_undo = QPushButton("Undo zone")
+        kind_help = QLabel(
+            "work = stations (WORKING/WAITING).  walkway = passing expected "
+            "(TRANSIT, no milling flag; long standing → IDLE unless in a "
+            "group/on phone).  neutral = ignore region (people there are "
+            "excluded from states and headcount).")
+        kind_help.setWordWrap(True)
+        kind_help.setStyleSheet("color:#888;")
+        zone_help = QLabel(
+            "Click to drop polygon points; double-click or Enter to close. "
+            "Right-click / Backspace removes the last point, Esc cancels.")
+        zone_help.setWordWrap(True)
+        zone_help.setMinimumHeight(48)   # reserve room so wrapped text isn't clipped
+        zone_help.setStyleSheet("color:#888;")
+        # 2x2 grid so each button gets enough width for its full label
+        grid = QGridLayout()
+        grid.setContentsMargins(0, 0, 0, 0)
+        btn_undo = QPushButton("Undo point")
         btn_undo.clicked.connect(self.canvas.undo_zone)
+        btn_close = QPushButton("Finish zone")
+        btn_close.clicked.connect(self.canvas.close_polygon)
         btn_clrz = QPushButton("Clear zones")
         btn_clrz.clicked.connect(self.canvas.clear_zones)
         btn_clrf = QPushButton("Clear floor")
         btn_clrf.clicked.connect(self.canvas.clear_floor)
-        row.addWidget(btn_undo); row.addWidget(btn_clrz); row.addWidget(btn_clrf)
+        for b in (btn_undo, btn_close, btn_clrz, btn_clrf):
+            b.setMinimumHeight(28)
+        grid.addWidget(btn_undo, 0, 0); grid.addWidget(btn_close, 0, 1)
+        grid.addWidget(btn_clrz, 1, 0); grid.addWidget(btn_clrf, 1, 1)
         mgl.addWidget(QLabel("Mode:")); mgl.addWidget(self.mode_box)
         mgl.addWidget(QLabel("Zone kind:")); mgl.addWidget(self.kind_box)
-        mgl.addLayout(row)
+        mgl.addWidget(kind_help)
+        mgl.addWidget(zone_help)
+        mgl.addLayout(grid)
         self.floor_enable = QCheckBox("Enable floor transform (metres)")
         mgl.addWidget(self.floor_enable)
         controls.addWidget(mg)
@@ -197,6 +343,17 @@ class AdminWindow(QWidget):
         tg = QGroupBox("Tuning")
         form = QFormLayout(tg)
         self.sp_conf = self._dspin(0.01, 0.9, 0.01, 0.20)
+        # detection quality preset -> drives imgsz + sub-model imgsz
+        self.cb_quality = QComboBox()
+        self.cb_quality.addItems([
+            "Fast (640) — quickest, misses distant people",
+            "Balanced (1280) — default",
+            "High (1536) — slower, better on far workers",
+            "Maximum (1920) — highest accuracy, slowest",
+            "Custom (set imgsz below)",
+        ])
+        self.cb_quality.setCurrentIndex(1)
+        self.cb_quality.currentIndexChanged.connect(self._quality_changed)
         self.sp_imgsz = self._spin(320, 1920, 64, 1280)
         self.sp_buffer = self._spin(15, 300, 5, 60)
         self.sp_idle = self._dspin(5, 300, 1, 45)
@@ -206,7 +363,8 @@ class AdminWindow(QWidget):
         self.chk_phone = QCheckBox("Phone detection (experimental)")
         self.chk_phone.setChecked(True)
         form.addRow("conf", self.sp_conf)
-        form.addRow("imgsz", self.sp_imgsz)
+        form.addRow("detection quality", self.cb_quality)
+        form.addRow("imgsz (custom)", self.sp_imgsz)
         form.addRow("track_buffer", self.sp_buffer)
         form.addRow("idle s (in-zone)", self.sp_idle)
         form.addRow("idle s (off-zone)", self.sp_offidle)
@@ -232,15 +390,53 @@ class AdminWindow(QWidget):
         pform.addRow("min state seconds", self.sp_smooth_min)
         controls.addWidget(pg)
 
-        # save
-        btn_save = QPushButton("Save profile")
-        btn_save.clicked.connect(self.save_profile)
+        # whole-scene staffing check (independent of per-person states)
+        sg = QGroupBox("Scene staffing (whole-floor)")
+        sform = QFormLayout(sg)
+        self.chk_scene = QCheckBox("Flag scene understaffed by headcount")
+        self.sp_scene_expected = self._spin(1, 100, 1, 1)
+        self.sp_scene_win = self._spin(1, 61, 2, 9)
+        self.sp_scene_min = self._dspin(0.0, 60.0, 0.5, 3.0)
+        scene_help = QLabel(
+            "If fewer than 'expected people' are detected in the whole frame, "
+            "the floor is marked UNDERSTAFFED. Gets its own smoothed timeline "
+            "and a staffed/understaffed summary in the report.")
+        scene_help.setWordWrap(True)
+        scene_help.setStyleSheet("color:#888;")
+        sform.addRow(self.chk_scene)
+        sform.addRow("expected people", self.sp_scene_expected)
+        sform.addRow("smooth window (frames)", self.sp_scene_win)
+        sform.addRow("min state seconds", self.sp_scene_min)
+        sform.addRow(scene_help)
+        controls.addWidget(sg)
+
+        # settings persist through the global Preset bar (top of window);
+        # this saves the current settings straight into the loaded preset.
+        btn_save = QPushButton("Save to current preset")
+        btn_save.clicked.connect(self._save_current_preset)
         controls.addWidget(btn_save)
         controls.addStretch()
 
-        layout.addWidget(self.canvas, 3)
-        cwrap = QWidget(); cwrap.setLayout(controls); cwrap.setFixedWidth(340)
-        layout.addWidget(cwrap)
+        # The control column scrolls on its own so its long stack of group
+        # boxes is always reachable, and it is capped rather than fixed so it
+        # can narrow on small screens. A splitter lets the user rebalance.
+        cwrap = QWidget(); cwrap.setLayout(controls)
+        cwrap.setMaximumWidth(380)
+        cwrap.setMinimumWidth(260)
+        cscroll = QScrollArea()
+        cscroll.setWidgetResizable(True)
+        cscroll.setFrameShape(QScrollArea.NoFrame)
+        cscroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        cscroll.setWidget(cwrap)
+        cscroll.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding)
+
+        splitter = QSplitter(Qt.Horizontal)
+        splitter.addWidget(self.canvas)
+        splitter.addWidget(cscroll)
+        splitter.setStretchFactor(0, 1)
+        splitter.setStretchFactor(1, 0)
+        splitter.setSizes([900, 360])
+        layout.addWidget(splitter)
         return w
 
     def _dspin(self, lo, hi, step, val):
@@ -253,6 +449,13 @@ class AdminWindow(QWidget):
 
     def _mode_changed(self, idx):
         self.canvas.mode = MODE_ZONE if idx == 0 else MODE_FLOOR
+
+    # quality dropdown index <-> preset key (order matches cb_quality items)
+    _QUALITY_KEYS = ["fast", "balanced", "high", "maximum", "custom"]
+
+    def _quality_changed(self, idx):
+        # the raw imgsz spinner only matters in "custom" mode
+        self.sp_imgsz.setEnabled(self._QUALITY_KEYS[idx] == "custom")
 
     def _slider_row(self, slider: QSlider, label: QLabel) -> QWidget:
         """A slider with a fixed-width time label to its right."""
@@ -345,21 +548,28 @@ class AdminWindow(QWidget):
         self.btn_stop.clicked.connect(self.stop_analysis)
         self.btn_report = QPushButton("Open report"); self.btn_report.setEnabled(False)
         self.btn_report.clicked.connect(self._open_report)
+        self.btn_folder = QPushButton("Open output folder")
+        self.btn_folder.setEnabled(False)
+        self.btn_folder.clicked.connect(self._open_output_folder)
         self._last_report = None
+        self._last_output_dir = None
         ctl.addWidget(self.chk_write); ctl.addWidget(self.btn_run)
-        ctl.addWidget(self.btn_stop); ctl.addWidget(self.btn_report); ctl.addStretch()
+        ctl.addWidget(self.btn_stop); ctl.addWidget(self.btn_report)
+        ctl.addWidget(self.btn_folder); ctl.addStretch()
         layout.addLayout(ctl)
 
         self.progress = QProgressBar()
         layout.addWidget(self.progress)
 
-        # live preview + results table side by side
-        mid = QHBoxLayout()
+        # live preview + results table side by side (splitter so either side can
+        # be widened; the preview shrinks instead of clipping on small screens)
+        mid = QSplitter(Qt.Horizontal)
         self.preview = QLabel("Preview appears here during processing")
         self.preview.setAlignment(Qt.AlignCenter)
-        self.preview.setMinimumSize(720, 405)
+        self.preview.setMinimumSize(320, 180)
+        self.preview.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.preview.setStyleSheet("background:#1e1e1e;color:#aaa;")
-        mid.addWidget(self.preview, 3)
+        mid.addWidget(self.preview)
 
         rp = QVBoxLayout()
         self.result_tabs = QTabWidget()
@@ -376,8 +586,12 @@ class AdminWindow(QWidget):
         self.lbl_out.setWordWrap(True)
         rp.addWidget(self.lbl_out)
         rpw = QWidget(); rpw.setLayout(rp)
-        mid.addWidget(rpw, 2)
-        layout.addLayout(mid)
+        rpw.setMinimumWidth(240)
+        mid.addWidget(rpw)
+        mid.setStretchFactor(0, 3)
+        mid.setStretchFactor(1, 2)
+        mid.setSizes([640, 420])
+        layout.addWidget(mid, 1)
 
         disclaimer = QLabel(
             "Reports observable behaviours only. States map to "
@@ -391,16 +605,14 @@ class AdminWindow(QWidget):
     # =================================================================
     # actions
     # =================================================================
-    def open_video(self):
-        start_dir = str(paths.INPUTS_DIR if paths.INPUTS_DIR.exists() else paths.ROOT)
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Open video", start_dir, "Video (*.mp4 *.avi *.mov *.mkv)")
-        if not path:
-            return
+    def _open_video_meta(self, path: str) -> tuple[float, int, int] | None:
+        """Open a video, wire up sliders/labels for it, and set self.video_path.
+        Returns (fps, width, height) or None on failure. Does NOT touch the
+        profile — the caller decides whether to load or create one."""
         cap = cv2.VideoCapture(path)
         if not cap.isOpened():
             QMessageBox.critical(self, "Error", f"Cannot open {path}")
-            return
+            return None
         fps = cap.get(cv2.CAP_PROP_FPS) or 18.0
         wpx = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
         hpx = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
@@ -409,14 +621,7 @@ class AdminWindow(QWidget):
 
         self.video_path = path
         self.start_dt = parse_start_datetime(path)
-        existing = load_profile(path)
-        if existing is not None:
-            self.profile = existing
-            self.lbl_profile.setText(f"Profile: {existing.video_key} (loaded)")
-        else:
-            self.profile = new_profile(path, fps, wpx, hpx)
-            self.lbl_profile.setText(f"Profile: {self.profile.video_key} (new)")
-
+        self._remember_video(path)
         dur_str = fmt_hms(self.total_frames / fps)
         wall_str = (f"\nrecording starts {self.start_dt:%Y-%m-%d %H:%M:%S}"
                     if self.start_dt else "")
@@ -425,12 +630,46 @@ class AdminWindow(QWidget):
             f"{self.total_frames} frames ({dur_str}){wall_str}")
         for s in (self.frame_slider, self.range_start, self.range_end):
             s.setMaximum(max(0, self.total_frames - 1))
-        # default to the whole video, but honour a saved range if present
         self.range_start.setValue(0)
         self.range_end.setValue(self.total_frames - 1)
+        return fps, wpx, hpx
+
+    def _remember_video(self, path: str):
+        """Move a video to the front of the recent list (deduped, capped)."""
+        rp = str(Path(path).resolve())
+        self.recent_videos = [v for v in self.recent_videos
+                              if str(Path(v).resolve()) != rp]
+        self.recent_videos.insert(0, path)
+        del self.recent_videos[20:]
+
+    def open_video(self):
+        start_dir = str(paths.INPUTS_DIR if paths.INPUTS_DIR.exists() else paths.ROOT)
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Open video", start_dir, "Video (*.mp4 *.avi *.mov *.mkv)")
+        if not path:
+            return
+        meta = self._open_video_meta(path)
+        if meta is None:
+            return
+        fps, wpx, hpx = meta
+
+        # Settings live in the loaded preset — keep them and just point them at
+        # this video. If nothing is loaded yet, start from defaults.
+        if self.profile is None:
+            self.profile = new_profile(path, fps, wpx, hpx)
+            self.lbl_profile.setText("New settings — save them as a preset above.")
+        else:
+            self.profile.video_path = str(Path(path).resolve())
+            self.profile.fps = fps
+            self.profile.width, self.profile.height = wpx, hpx
+            name = self.cb_preset.currentText().strip()
+            self.lbl_profile.setText(
+                f"Using preset “{name}” settings" if name
+                else "Using current settings")
 
         self._apply_profile_to_ui()
         self.seek_frame(0)
+
 
     def _apply_profile_to_ui(self):
         p = self.profile
@@ -439,6 +678,10 @@ class AdminWindow(QWidget):
         self.floor_enable.setChecked(p.floor.enabled)
         t = p.thresholds
         self.sp_conf.setValue(t.conf); self.sp_imgsz.setValue(t.imgsz)
+        qidx = (self._QUALITY_KEYS.index(t.quality)
+                if t.quality in self._QUALITY_KEYS else 1)
+        self.cb_quality.setCurrentIndex(qidx)
+        self._quality_changed(qidx)
         self.sp_buffer.setValue(t.track_buffer); self.sp_idle.setValue(t.idle_seconds)
         self.sp_offidle.setValue(t.offzone_idle_seconds)
         self.sp_motion.setValue(t.motion_threshold)
@@ -451,6 +694,11 @@ class AdminWindow(QWidget):
         self.chk_smooth.setChecked(p.smoothing.enabled)
         self.sp_smooth_win.setValue(p.smoothing.median_window)
         self.sp_smooth_min.setValue(p.smoothing.min_state_seconds)
+        # scene staffing
+        self.chk_scene.setChecked(p.scene.enabled)
+        self.sp_scene_expected.setValue(p.scene.expected_people)
+        self.sp_scene_win.setValue(p.scene.median_window)
+        self.sp_scene_min.setValue(p.scene.min_state_seconds)
         # tabs
         self.poses_tab.set_rules([PoseRule.from_dict(r) for r in p.pose.rules])
         self.priority_tab.set_priority(p.priority)
@@ -490,6 +738,8 @@ class AdminWindow(QWidget):
         p.floor.src_points = list(self.canvas.floor_points)
         t = p.thresholds
         t.conf = self.sp_conf.value(); t.imgsz = self.sp_imgsz.value()
+        t.quality = self._QUALITY_KEYS[self.cb_quality.currentIndex()]
+        t.apply_quality()   # resolve imgsz/sub_imgsz from the preset
         t.track_buffer = self.sp_buffer.value(); t.idle_seconds = self.sp_idle.value()
         t.offzone_idle_seconds = self.sp_offidle.value()
         t.motion_threshold = self.sp_motion.value()
@@ -504,6 +754,11 @@ class AdminWindow(QWidget):
         p.smoothing.enabled = self.chk_smooth.isChecked()
         p.smoothing.median_window = self.sp_smooth_win.value()
         p.smoothing.min_state_seconds = self.sp_smooth_min.value()
+        # scene staffing
+        p.scene.enabled = self.chk_scene.isChecked()
+        p.scene.expected_people = self.sp_scene_expected.value()
+        p.scene.median_window = self.sp_scene_win.value()
+        p.scene.min_state_seconds = self.sp_scene_min.value()
         # priority: merge any pose labels, then read the ordered list
         self.priority_tab.merge_labels([r.label for r in self.poses_tab.rules])
         p.priority = self.priority_tab.get_priority()
@@ -511,18 +766,30 @@ class AdminWindow(QWidget):
         p.process_range.end_frame = self.range_end.value()
         return p
 
-    def save_profile(self):
-        if not self.profile:
+    def _save_current_preset(self):
+        """Save current settings into the loaded preset (or prompt for a name)."""
+        name = self.cb_preset.currentText().strip()
+        if not name:
+            QMessageBox.information(
+                self, "Name the preset",
+                "Type a name in the Preset bar's “Save as” box first, then "
+                "“Save preset”. This creates your global preset.")
             return
-        path = self._collect_profile().save()
-        QMessageBox.information(self, "Saved", f"Profile saved:\n{path}")
+        prof = self._collect_profile() if self.profile else new_profile(
+            "", 18.0, 1920, 1080)
+        preset.save_preset(name, prof, self.recent_videos)
+        self.lbl_preset.setText(f"preset: {name} (saved)")
 
     def run_analysis(self):
         if not self.profile:
             QMessageBox.warning(self, "No video", "Open a video first.")
             return
         profile = self._collect_profile()
-        profile.save()
+        # persist current settings back into the loaded preset (if any) so a run
+        # never silently loses tweaks
+        pname = self.cb_preset.currentText().strip()
+        if pname:
+            preset.save_preset(pname, profile, self.recent_videos)
         work_zones = [z for z in profile.zones if z.kind == "work"]
         if not work_zones:
             r = QMessageBox.question(
@@ -569,16 +836,26 @@ class AdminWindow(QWidget):
             pass
         self._last_report = res.get("report")
         self.btn_report.setEnabled(bool(self._last_report))
+        self._last_output_dir = res.get("output_dir")
+        self.btn_folder.setEnabled(bool(self._last_output_dir))
         msg = "Stopped early. " if res.get("stopped") else "Done. "
-        self.lbl_out.setText(msg + "Outputs:\n" +
-                             "\n".join(f"  {v}" for k, v in res.items()
-                                       if k not in ("stopped",) and v))
+        outdir = res.get("output_dir")
+        head = f"{msg}Saved to:\n  {outdir}\n\nFiles:\n" if outdir else msg + "Outputs:\n"
+        self.lbl_out.setText(head +
+                             "\n".join(f"  {Path(v).name}" for k, v in res.items()
+                                       if k not in ("stopped", "output_dir") and v))
 
     def _open_report(self):
         if self._last_report:
             from PySide6.QtGui import QDesktopServices
             from PySide6.QtCore import QUrl
             QDesktopServices.openUrl(QUrl.fromLocalFile(self._last_report))
+
+    def _open_output_folder(self):
+        if self._last_output_dir:
+            from PySide6.QtGui import QDesktopServices
+            from PySide6.QtCore import QUrl
+            QDesktopServices.openUrl(QUrl.fromLocalFile(self._last_output_dir))
 
     def _on_fail(self, err: str):
         self.btn_run.setEnabled(True); self.btn_stop.setEnabled(False)

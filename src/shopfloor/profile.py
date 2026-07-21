@@ -1,32 +1,45 @@
-"""Per-video profiles.
+"""Analysis settings container (``Profile``).
 
-A profile bundles everything needed to analyse one camera/video:
-work zones, the floor perspective transform, tuning thresholds and the
-default processing range. Profiles are stored as JSON under ``profiles/``
-and auto-selected by a key derived from the video filename, so re-opening
-the same video restores your setup.
+A profile bundles everything needed to analyse one camera/video: work zones,
+the floor perspective transform, tuning thresholds, pose rules, scene staffing
+and the default processing range. It is the in-memory settings object; on-disk
+persistence is handled by :mod:`shopfloor.preset` (named global presets), not
+per-video files.
 """
 
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-
-from . import paths
-
-PROFILE_DIR = paths.PROFILES_DIR
 
 # COCO class ids used by the pretrained YOLO detection model.
 PERSON_CLASS = 0
 CELLPHONE_CLASS = 67
 
+# Detection-quality presets: (main imgsz, sub-model imgsz). Larger = more
+# accurate on small/distant people and finer phone/pose detail, but slower.
+# "custom" keeps whatever imgsz the user set by hand.
+QUALITY_PRESETS: dict[str, tuple[int, int]] = {
+    "fast": (640, 384),
+    "balanced": (1280, 640),
+    "high": (1536, 960),
+    "maximum": (1920, 1280),
+}
+QUALITY_ORDER = ["fast", "balanced", "high", "maximum", "custom"]
+
 
 @dataclass
 class Zone:
-    """A named rectangular work area, stored in pixel coords (x, y, w, h)."""
+    """A named work area in pixel coords.
+
+    Zones are polygons: ``points`` is a list of ``[x, y]`` vertices in image
+    space. ``x/y/w/h`` hold the axis-aligned bounding box, kept in sync for
+    legacy readers and quick rejection. Older profiles saved as a bare
+    rectangle (no ``points``) still load — ``from_dict`` synthesises the four
+    corner points so everything downstream can treat every zone as a polygon.
+    """
 
     x: int
     y: int
@@ -34,9 +47,42 @@ class Zone:
     h: int
     name: str = "workstation"
     kind: str = "work"  # "work" | "walkway" | "neutral"
+    points: list[list[float]] = field(default_factory=list)
+
+    def __post_init__(self):
+        # A rectangle with no explicit polygon becomes its 4 corners; a polygon
+        # with no bbox gets one computed from its points. Either way we end up
+        # with both representations populated and consistent.
+        if not self.points:
+            self.points = [
+                [self.x, self.y], [self.x + self.w, self.y],
+                [self.x + self.w, self.y + self.h], [self.x, self.y + self.h],
+            ]
+        else:
+            xs = [p[0] for p in self.points]
+            ys = [p[1] for p in self.points]
+            self.x, self.y = int(min(xs)), int(min(ys))
+            self.w, self.h = int(max(xs) - min(xs)), int(max(ys) - min(ys))
 
     def contains(self, px: float, py: float) -> bool:
-        return self.x <= px <= self.x + self.w and self.y <= py <= self.y + self.h
+        # Quick bbox reject first, then a ray-cast point-in-polygon test.
+        if not (self.x <= px <= self.x + self.w and self.y <= py <= self.y + self.h):
+            return False
+        pts = self.points
+        n = len(pts)
+        if n < 3:
+            return True  # degenerate; bbox already matched
+        inside = False
+        j = n - 1
+        for i in range(n):
+            xi, yi = pts[i]
+            xj, yj = pts[j]
+            if ((yi > py) != (yj > py)) and (
+                px < (xj - xi) * (py - yi) / (yj - yi + 1e-9) + xi
+            ):
+                inside = not inside
+            j = i
+        return inside
 
 
 @dataclass
@@ -64,6 +110,12 @@ class Thresholds:
     #  workers — raise to 1536 to chase those.)
     conf: float = 0.20
     imgsz: int = 1280
+    # sub-model inference size for pose/phone crops (higher = more detail on
+    # distant workers, slower). Driven by the quality preset.
+    sub_imgsz: int = 640
+    # detection-quality preset: "fast" | "balanced" | "high" | "maximum" |
+    # "custom". Anything but "custom" overrides imgsz/sub_imgsz from QUALITY_PRESETS.
+    quality: str = "balanced"
     tracker: str = "bytetrack.yaml"
     track_buffer: int = 60
     # motion / idle
@@ -88,6 +140,20 @@ class Thresholds:
     phone_min_person_height_px: int = 180
     phone_conf: float = 0.12
     phone_confirm_seconds: float = 2.0
+
+    def apply_quality(self) -> None:
+        """Resolve imgsz/sub_imgsz from the quality preset (no-op for 'custom')."""
+        preset = QUALITY_PRESETS.get(self.quality)
+        if preset is not None:
+            self.imgsz, self.sub_imgsz = preset
+
+    def effective_imgsz(self) -> int:
+        p = QUALITY_PRESETS.get(self.quality)
+        return p[0] if p else self.imgsz
+
+    def effective_sub_imgsz(self) -> int:
+        p = QUALITY_PRESETS.get(self.quality)
+        return p[1] if p else self.sub_imgsz
 
 
 @dataclass
@@ -119,6 +185,21 @@ class SmoothingSettings:
     bridge_gap_seconds: float = 1.0
 
 
+@dataclass
+class SceneSettings:
+    """Whole-scene (floor-level) staffing check, independent of per-person
+    states. Each frame the total number of detected people is compared to
+    ``expected_people``: fewer than that flags the scene UNDERSTAFFED for that
+    moment. The resulting timeline is smoothed with its own window so brief
+    detection dropouts don't create flicker."""
+
+    enabled: bool = False
+    expected_people: int = 1
+    # own smoothing so the scene timeline can be steadier than per-track
+    median_window: int = 9
+    min_state_seconds: float = 3.0
+
+
 def default_priority() -> list[str]:
     """Default override order (earlier = wins). Pose labels are inserted
     by the GUI when rules are added; these are the built-in behaviours."""
@@ -143,6 +224,7 @@ class Profile:
     process_range: ProcessRange = field(default_factory=ProcessRange)
     pose: PoseSettings = field(default_factory=PoseSettings)
     smoothing: SmoothingSettings = field(default_factory=SmoothingSettings)
+    scene: SceneSettings = field(default_factory=SceneSettings)
     priority: list[str] = field(default_factory=default_priority)
     model_weights: str = "yolo11n.pt"
     phone_model_weights: str = "yolo11n.pt"
@@ -160,35 +242,19 @@ class Profile:
         d["process_range"] = ProcessRange(**d.get("process_range", {}))
         d["pose"] = PoseSettings(**d.get("pose", {}))
         d["smoothing"] = SmoothingSettings(**d.get("smoothing", {}))
+        d["scene"] = SceneSettings(**d.get("scene", {}))
         d.setdefault("priority", default_priority())
         return cls(**d)
 
-    def save(self, directory: Path = PROFILE_DIR) -> Path:
-        directory.mkdir(parents=True, exist_ok=True)
-        path = directory / f"{self.video_key}.json"
-        path.write_text(json.dumps(self.to_dict(), indent=2))
-        return path
-
 
 def video_key_for(video_path: str | Path) -> str:
-    """Stable, human-readable key for a video used to name its profile.
-
-    Uses the filename stem plus a short hash of the absolute path so two
-    different videos that share a filename don't collide.
-    """
+    """Stable, human-readable key derived from a video path (stem + short hash
+    of the absolute path). Still used to give a Profile a unique id even though
+    persistence now happens through named presets, not per-video files."""
     p = Path(video_path)
     stem = re.sub(r"[^A-Za-z0-9._-]", "_", p.stem)[:60]
     digest = hashlib.sha1(str(p.resolve()).encode("utf-8")).hexdigest()[:8]
     return f"{stem}__{digest}"
-
-
-def load_profile(video_path: str | Path, directory: Path = PROFILE_DIR) -> Profile | None:
-    """Return the saved profile for this video, or None if none exists."""
-    key = video_key_for(video_path)
-    path = directory / f"{key}.json"
-    if not path.exists():
-        return None
-    return Profile.from_dict(json.loads(path.read_text()))
 
 
 def new_profile(video_path: str | Path, fps: float, width: int, height: int) -> Profile:

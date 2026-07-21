@@ -16,8 +16,8 @@ from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
     QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QMessageBox, QPushButton, QSpinBox, QTableWidget,
-    QTableWidgetItem, QVBoxLayout, QWidget,
+    QListWidgetItem, QMessageBox, QPushButton, QSizePolicy, QSpinBox,
+    QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from .keypoints import KP_NAMES
@@ -25,6 +25,22 @@ from .pose_rules import (MEASURES, OPERATORS, Condition, PoseRule,
                          default_presets)
 
 _SIDES = ["right", "left"]
+
+
+def _draw_tag(cv2, img, text, cx, top_y, font_scale, thick, color):
+    """Draw a large, high-contrast label centred above (cx, top_y): white text
+    on a filled coloured box so it reads clearly on any frame."""
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    (tw, th), base = cv2.getTextSize(text, font, font_scale, thick)
+    pad = max(4, int(6 * font_scale))
+    x = max(0, cx - tw // 2)
+    y = max(th + pad, top_y - pad)               # keep the box on-screen
+    x = min(x, img.shape[1] - tw - 2 * pad)
+    x = max(0, x)
+    cv2.rectangle(img, (x, y - th - pad), (x + tw + 2 * pad, y + base + pad),
+                  color, -1)
+    cv2.putText(img, text, (x + pad, y), font, font_scale, (255, 255, 255),
+                thick, cv2.LINE_AA)
 
 
 # =====================================================================
@@ -173,6 +189,7 @@ class PosesTab(QWidget):
         self.rules: list[PoseRule] = []
 
         lay = QHBoxLayout(self)
+        split = QSplitter(Qt.Horizontal)
 
         # left: rules management
         left = QVBoxLayout()
@@ -202,7 +219,8 @@ class PosesTab(QWidget):
             btns.addWidget(b)
         left.addLayout(btns)
         lw = QWidget(); lw.setLayout(left)
-        lay.addWidget(lw, 1)
+        lw.setMinimumWidth(240)
+        split.addWidget(lw)
 
         # right: live tester
         right = QVBoxLayout()
@@ -210,7 +228,8 @@ class PosesTab(QWidget):
                                "reference frame:"))
         self.test_view = QLabel("Load a video + reference frame, then Test")
         self.test_view.setAlignment(Qt.AlignCenter)
-        self.test_view.setMinimumSize(460, 300)
+        self.test_view.setMinimumSize(300, 200)
+        self.test_view.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.test_view.setStyleSheet("background:#1e1e1e;color:#aaa;")
         right.addWidget(self.test_view, 1)
         self.test_result = QLabel("")
@@ -233,7 +252,11 @@ class PosesTab(QWidget):
         self._last_poses: list[np.ndarray] = []   # detected keypoints (local)
 
         rw = QWidget(); rw.setLayout(right)
-        lay.addWidget(rw, 1)
+        rw.setMinimumWidth(240)
+        split.addWidget(rw)
+        split.setStretchFactor(0, 1)
+        split.setStretchFactor(1, 1)
+        lay.addWidget(split)
 
     # ---- rule table ----
     def set_rules(self, rules: list[PoseRule]):
@@ -322,26 +345,42 @@ class PosesTab(QWidget):
         self.cb_person.clear()
         if res.keypoints is not None and len(res.keypoints):
             kdata = res.keypoints.data.cpu().numpy()
+            # Scale label/line sizes to the frame so tags stay readable on big
+            # camera frames (a 0.5 label is invisible on a 1080p+ still).
+            base = max(vis.shape[0], vis.shape[1])
+            font_scale = max(0.8, base / 900.0)
+            thick = max(2, int(round(base / 500.0)))
             for idx, kp in enumerate(kdata):
                 self._last_poses.append(kp.copy())
                 self.cb_person.addItem(f"person {idx}", idx)
                 for a, b in SKELETON:
                     if kp[a, 2] >= 0.3 and kp[b, 2] >= 0.3:
                         cv2.line(vis, (int(kp[a, 0]), int(kp[a, 1])),
-                                 (int(kp[b, 0]), int(kp[b, 1])), (0, 255, 0), 2)
+                                 (int(kp[b, 0]), int(kp[b, 1])), (0, 255, 0), thick)
                 for i in range(len(kp)):
                     if kp[i, 2] >= 0.3:
-                        cv2.circle(vis, (int(kp[i, 0]), int(kp[i, 1])), 3,
-                                   (0, 255, 255), -1)
+                        cv2.circle(vis, (int(kp[i, 0]), int(kp[i, 1])),
+                                   thick + 1, (0, 255, 255), -1)
+                # big "person N" tag with a filled background, anchored above the
+                # person's head so it's legible on the reference frame.
+                vis_kp = kp[kp[:, 2] >= 0.3]
+                if len(vis_kp):
+                    cx = int(vis_kp[:, 0].mean())
+                    top = int(vis_kp[:, 1].min())
+                else:
+                    cx, top = int(kp[:, 0].mean()), int(kp[:, 1].min())
+                _draw_tag(cv2, vis, f"person {idx}", cx, top,
+                          font_scale, thick, (0, 200, 255))
+
                 # test enabled rules against this person (no time hysteresis)
                 K = Keypoints(kp)
                 hits = [r.label for r in self.rules
                         if r.enabled and r.matches_now(K)]
                 if hits:
                     fired_summary.append(f"person {idx}: {', '.join(hits)}")
-                    x, y = int(kp[:, 0].mean()), int(kp[:, 1].min())
-                    cv2.putText(vis, ",".join(hits), (x, max(15, y - 5)),
-                                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 0, 255), 2)
+                    _draw_tag(cv2, vis, ",".join(hits), cx,
+                              top + int(38 * font_scale), font_scale, thick,
+                              (255, 0, 255))
 
         h, w = vis.shape[:2]
         rgb = vis[:, :, ::-1].copy()

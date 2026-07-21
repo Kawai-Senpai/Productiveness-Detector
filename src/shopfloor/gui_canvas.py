@@ -1,7 +1,8 @@
 """Interactive frame canvas for marking zones and floor points.
 
 Displays a single video frame scaled to fit, and lets the user:
-  - drag rectangles to add work/walkway/neutral zones
+  - click to add polygon vertices for a work/walkway/neutral zone; double-click
+    or press Enter to close it (right-click / Backspace removes the last vertex)
   - click 4 points to define the floor transform (near-L, near-R, far-R, far-L)
 
 All coordinates are stored in the ORIGINAL image space, not display space,
@@ -12,7 +13,8 @@ from __future__ import annotations
 
 import numpy as np
 from PySide6.QtCore import QPoint, QRect, Qt, Signal
-from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter, QPen, QPixmap
+from PySide6.QtGui import (QColor, QImage, QKeyEvent, QMouseEvent, QPainter,
+                           QPen, QPolygon, QPixmap)
 from PySide6.QtWidgets import QWidget
 
 from .profile import Zone
@@ -30,15 +32,20 @@ class FrameCanvas(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setMinimumSize(640, 360)
+        # A soft floor: large enough to be usable, small enough that the setup
+        # splitter can still shrink the canvas on modest screens.
+        self.setMinimumSize(320, 180)
         self._frame: np.ndarray | None = None
         self._pixmap: QPixmap | None = None
         self.mode = MODE_ZONE
         self.zone_kind = "work"
         self.zones: list[Zone] = []
         self.floor_points: list[list[float]] = []
-        self._drag_start: QPoint | None = None
-        self._drag_now: QPoint | None = None
+        # in-progress polygon: vertices in image space + live cursor in display
+        self._poly_pts: list[list[float]] = []
+        self._cursor: QPoint | None = None
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.StrongFocus)
         # display geometry
         self._scale = 1.0
         self._off = QPoint(0, 0)
@@ -65,6 +72,7 @@ class FrameCanvas(QWidget):
 
     def clear_zones(self):
         self.zones = []
+        self._poly_pts = []
         self.zonesChanged.emit()
         self.update()
 
@@ -74,10 +82,31 @@ class FrameCanvas(QWidget):
         self.update()
 
     def undo_zone(self):
+        # An in-progress polygon takes precedence: drop its last vertex first,
+        # then fall back to removing the last committed zone.
+        if self._poly_pts:
+            self._poly_pts.pop()
+            self.update()
+            return
         if self.zones:
             self.zones.pop()
             self.zonesChanged.emit()
             self.update()
+
+    def close_polygon(self):
+        """Commit the in-progress polygon (needs >= 3 vertices)."""
+        if len(self._poly_pts) >= 3:
+            n = sum(1 for z in self.zones if z.kind == self.zone_kind) + 1
+            self.zones.append(Zone(0, 0, 0, 0, name=f"{self.zone_kind}{n}",
+                                   kind=self.zone_kind,
+                                   points=[list(p) for p in self._poly_pts]))
+            self.zonesChanged.emit()
+        self._poly_pts = []
+        self.update()
+
+    def cancel_polygon(self):
+        self._poly_pts = []
+        self.update()
 
     # ---- coordinate mapping ----
     def _recompute_geom(self):
@@ -102,33 +131,43 @@ class FrameCanvas(QWidget):
         if self._pixmap is None:
             return
         if self.mode == MODE_ZONE:
-            self._drag_start = e.position().toPoint()
-            self._drag_now = self._drag_start
+            if e.button() == Qt.RightButton:
+                # right-click removes the last vertex, or cancels an empty poly
+                if self._poly_pts:
+                    self._poly_pts.pop()
+                self.update()
+                return
+            ix, iy = self._to_img(e.position().toPoint())
+            self._poly_pts.append([round(ix, 1), round(iy, 1)])
+            self.update()
         elif self.mode == MODE_FLOOR and len(self.floor_points) < 4:
             ix, iy = self._to_img(e.position().toPoint())
             self.floor_points.append([round(ix, 1), round(iy, 1)])
             self.floorChanged.emit()
             self.update()
 
+    def mouseDoubleClickEvent(self, e: QMouseEvent):
+        # double-click finishes the polygon (drops the duplicate point the
+        # preceding single-click already added)
+        if self.mode == MODE_ZONE and self._poly_pts:
+            if len(self._poly_pts) >= 4:
+                self._poly_pts.pop()
+            self.close_polygon()
+
     def mouseMoveEvent(self, e: QMouseEvent):
-        if self.mode == MODE_ZONE and self._drag_start is not None:
-            self._drag_now = e.position().toPoint()
+        if self.mode == MODE_ZONE and self._poly_pts:
+            self._cursor = e.position().toPoint()
             self.update()
 
-    def mouseReleaseEvent(self, e: QMouseEvent):
-        if self.mode == MODE_ZONE and self._drag_start is not None:
-            x1, y1 = self._to_img(self._drag_start)
-            x2, y2 = self._to_img(e.position().toPoint())
-            self._drag_start = self._drag_now = None
-            x, y = int(min(x1, x2)), int(min(y1, y2))
-            w, h = int(abs(x2 - x1)), int(abs(y2 - y1))
-            if w > 8 and h > 8:
-                n = sum(1 for z in self.zones if z.kind == self.zone_kind) + 1
-                self.zones.append(Zone(x, y, w, h,
-                                       name=f"{self.zone_kind}{n}",
-                                       kind=self.zone_kind))
-                self.zonesChanged.emit()
-            self.update()
+    def keyPressEvent(self, e: QKeyEvent):
+        if self.mode == MODE_ZONE:
+            if e.key() in (Qt.Key_Return, Qt.Key_Enter):
+                self.close_polygon(); return
+            if e.key() == Qt.Key_Escape:
+                self.cancel_polygon(); return
+            if e.key() == Qt.Key_Backspace:
+                self.undo_zone(); return
+        super().keyPressEvent(e)
 
     def resizeEvent(self, e):
         self._recompute_geom()
@@ -146,19 +185,36 @@ class FrameCanvas(QWidget):
                                  int(self._img_w * self._scale),
                                  int(self._img_h * self._scale)), self._pixmap)
 
-        # zones
+        # committed zones (polygons; legacy rect zones carry 4 corner points)
         for z in self.zones:
             col = _KIND_COLORS.get(z.kind, QColor(0, 180, 255))
+            pts = z.points or [[z.x, z.y], [z.x + z.w, z.y],
+                               [z.x + z.w, z.y + z.h], [z.x, z.y + z.h]]
+            poly = QPolygon([self._to_disp(px, py) for px, py in pts])
+            fill = QColor(col); fill.setAlpha(50)
+            painter.setBrush(fill)
             painter.setPen(QPen(col, 2))
-            tl = self._to_disp(z.x, z.y)
-            br = self._to_disp(z.x + z.w, z.y + z.h)
-            painter.drawRect(QRect(tl, br))
-            painter.drawText(tl + QPoint(3, 14), z.name)
+            painter.drawPolygon(poly)
+            painter.setBrush(Qt.NoBrush)
+            painter.drawText(self._to_disp(*pts[0]) + QPoint(3, 14), z.name)
 
-        # in-progress drag
-        if self._drag_start and self._drag_now:
-            painter.setPen(QPen(QColor(255, 255, 0), 1, Qt.DashLine))
-            painter.drawRect(QRect(self._drag_start, self._drag_now))
+        # in-progress polygon: placed vertices, connecting edges, and a dashed
+        # rubber-band from the last vertex to the cursor
+        if self._poly_pts:
+            col = _KIND_COLORS.get(self.zone_kind, QColor(0, 180, 255))
+            disp = [self._to_disp(px, py) for px, py in self._poly_pts]
+            painter.setPen(QPen(col, 2))
+            painter.setBrush(col)
+            for dp in disp:
+                painter.drawEllipse(dp, 4, 4)
+            painter.setBrush(Qt.NoBrush)
+            for i in range(len(disp) - 1):
+                painter.drawLine(disp[i], disp[i + 1])
+            if self._cursor is not None:
+                painter.setPen(QPen(QColor(255, 255, 0), 1, Qt.DashLine))
+                painter.drawLine(disp[-1], self._cursor)
+                if len(disp) >= 2:   # hint the closing edge back to the start
+                    painter.drawLine(self._cursor, disp[0])
 
         # floor points + polygon
         labels = ["nL", "nR", "fR", "fL"]

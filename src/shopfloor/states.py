@@ -29,6 +29,17 @@ ALL_STATES = [
     UNKNOWN,
 ]
 
+# Whole-scene (floor-level) staffing states. Independent of the per-track
+# states above: computed from the total headcount vs an expected minimum.
+SCENE_STAFFED = "STAFFED"
+SCENE_UNDERSTAFFED = "UNDERSTAFFED"
+SCENE_STATES = [SCENE_STAFFED, SCENE_UNDERSTAFFED]
+
+SCENE_COLORS = {
+    SCENE_STAFFED: (0, 200, 0),
+    SCENE_UNDERSTAFFED: (0, 0, 255),
+}
+
 # BGR colours for annotation.
 COLORS = {
     WORKING: (0, 200, 0),

@@ -13,3 +13,4 @@ uv.lock
 
 # keep profiles out of git by default (they reference absolute local paths)
 profiles/*.json
+presets

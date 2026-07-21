@@ -13,8 +13,7 @@ import cv2
 import numpy as np
 from PySide6.QtCore import QThread, Signal
 
-from . import paths
-from .pipeline import Pipeline
+from .pipeline import Pipeline, make_run_dir
 from .profile import Profile
 
 
@@ -30,7 +29,9 @@ class AnalysisWorker(QThread):
         self.profile = profile
         self.write_video = write_video
         self.preview_every = max(1, preview_every)
-        self.output_dir = output_dir or paths.OUTPUT_DIR
+        # each run gets its own timestamped folder under output/ so results
+        # never overwrite a previous run
+        self.output_dir = output_dir or make_run_dir(profile)
         self._stop = False
 
     def stop(self):
@@ -68,13 +69,24 @@ class AnalysisWorker(QThread):
             pipe.summary_df().to_csv(out / "track_summary.csv", index=False)
             pipe.smoothed_summary_df().to_csv(
                 out / "track_summary_smoothed.csv", index=False)
+            scene_csv = None
+            if self.profile.scene.enabled:
+                scene_csv = out / "scene_timeline.csv"
+                pipe.scene_timeline_df().to_csv(scene_csv, index=False)
             from .report import build_report
-            report_path = build_report(pipe, self.profile, out / "report.html", ev)
+            # embed the annotated video only if we actually wrote one (and the
+            # run wasn't stopped before the writer produced a usable file)
+            vid_name = ("annotated.mp4"
+                        if self.write_video and writer is not None else None)
+            report_path = build_report(pipe, self.profile, out / "report.html",
+                                       ev, video_name=vid_name)
             self.finished_ok.emit({
+                "output_dir": str(out),
                 "annotated": str(out / "annotated.mp4") if self.write_video else None,
                 "timeline": str(out / "timeline.csv"),
                 "events": str(out / "events.csv"),
                 "summary": str(out / "track_summary.csv"),
+                "scene": str(scene_csv) if scene_csv else None,
                 "report": str(report_path),
                 "stopped": self._stop,
             })
