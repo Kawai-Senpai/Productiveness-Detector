@@ -62,6 +62,15 @@ class Pipeline:
         self.floor_matrix = build_floor_matrix(profile.floor)
         self._model = None
         self._phone_model = None
+        self._pose_model = None
+        # pose rule engine (hydrate dicts -> PoseRule)
+        self._pose_engine = None
+        if profile.pose.enabled and profile.pose.rules:
+            from .pose_rules import PoseRule, PoseRuleEngine
+            rules = [PoseRule.from_dict(r) for r in profile.pose.rules]
+            self._pose_engine = PoseRuleEngine(rules)
+        # priority index: label -> rank (lower = wins)
+        self._priority = {lab: i for i, lab in enumerate(profile.priority)}
         # accumulators
         self.state_totals: dict[int, dict[str, float]] = defaultdict(
             lambda: defaultdict(float)
@@ -69,6 +78,15 @@ class Pipeline:
         self.timeline_rows: list[list] = []
         self.event_rows: list[list] = []
         self._open_events: dict[tuple[int, str], float] = {}
+        # per-frame raw records for smoothing + reporting:
+        # track_id -> list[(frame_index, state)]
+        self.raw_track_states: dict[int, list[tuple[int, str]]] = defaultdict(list)
+        # best (largest) crop per track for report thumbnails:
+        # track_id -> (area, BGR crop)
+        self.snapshots: dict[int, tuple[int, np.ndarray]] = {}
+
+    def _rank(self, label: str) -> int:
+        return self._priority.get(label, len(self._priority) + 1)
 
     # ---- models ------------------------------------------------------
     def _load_models(self):
@@ -82,6 +100,8 @@ class Pipeline:
                 if self.p.phone_model_weights == self.p.model_weights
                 else YOLO(str(phone_w))
             )
+        if self.p.pose.enabled:
+            self._pose_model = YOLO(str(paths.model_path(self.p.pose.pose_weights)))
 
     def _tracker_cfg(self) -> str:
         """Materialise a ByteTrack YAML with our track_buffer into .cache."""
@@ -250,26 +270,43 @@ class Pipeline:
                 phone_ids = (self._phone_ids(frame, tracks, ids, coords, ts)
                              if self.t.phone_enabled else set())
 
-                # Fourth pass: finalise state, accumulate, annotate.
+                # Third-b pass: pose rules (foreground only). Returns
+                # tid -> {"labels": [str], "keypoints": (17,3)|None}.
+                pose_info = (self._pose_pass(frame, ids, coords, ts)
+                             if self.p.pose.enabled else {})
+
+                # Fourth pass: finalise state via priority, accumulate, annotate.
                 for box, tid in zip(coords, ids):
                     st = tracks[tid]
                     (x1, y1, x2, y2, fx, fy, box_h, in_zone, active,
                      idle_dur, moving_fast, repeated, motion) = st._ctx
 
-                    state = self._classify(tid, in_zone, active, idle_dur,
-                                           moving_fast, repeated,
-                                           tid in group_ids, tid in phone_ids)
+                    # collect candidate labels from every source
+                    candidates = [self._base_state(in_zone, active, idle_dur,
+                                                    moving_fast, repeated)]
+                    if tid in group_ids:
+                        candidates.append(states.GROUP_INTERACTION)
+                    if tid in phone_ids:
+                        candidates.append(states.POSSIBLE_PHONE)
+                    pi = pose_info.get(tid)
+                    if pi:
+                        candidates.extend(pi["labels"])
+                    # priority resolve: lowest rank wins
+                    state = min(candidates, key=self._rank)
+
                     st.state = state
                     st.last_point_px = (fx, fy)
                     st.last_time = ts
 
                     self.state_totals[tid][state] += 1.0 / fps
-                    self._mark_event(tid, states.GROUP_INTERACTION,
-                                     state == states.GROUP_INTERACTION, ts)
-                    self._mark_event(tid, states.REPEATED_MOVEMENT,
-                                     state == states.REPEATED_MOVEMENT, ts)
-                    self._mark_event(tid, states.POSSIBLE_PHONE,
-                                     state == states.POSSIBLE_PHONE, ts)
+                    self.raw_track_states[tid].append((frame_index, state))
+                    for evt in (states.GROUP_INTERACTION, states.REPEATED_MOVEMENT,
+                                states.POSSIBLE_PHONE):
+                        self._mark_event(tid, evt, state == evt, ts)
+                    # pose-rule labels also become events
+                    if pi:
+                        for lab in pi["labels"]:
+                            self._mark_event(tid, lab, state == lab, ts)
 
                     if frame_index % max(1, round(fps)) == 0:
                         self.timeline_rows.append([
@@ -277,8 +314,21 @@ class Pipeline:
                             round(st.speed_px, 3), round(motion, 3),
                         ])
 
-                    frame_tracks[tid] = {"box": (int(x1), int(y1), int(x2), int(y2)),
-                                         "state": state}
+                    frame_tracks[tid] = {
+                        "box": (int(x1), int(y1), int(x2), int(y2)),
+                        "state": state,
+                        "keypoints": pi["keypoints"] if pi else None,
+                    }
+
+                    # keep the largest clean crop for a report thumbnail
+                    box_area = int((x2 - x1) * (y2 - y1))
+                    prev = self.snapshots.get(tid)
+                    if prev is None or box_area > prev[0]:
+                        ix1, iy1 = max(0, int(x1)), max(0, int(y1))
+                        ix2, iy2 = min(width, int(x2)), min(height, int(y2))
+                        crop = frame[iy1:iy2, ix1:ix2]
+                        if crop.size:
+                            self.snapshots[tid] = (box_area, crop.copy())
 
             if draw:
                 self._annotate(frame, frame_tracks)
@@ -291,12 +341,9 @@ class Pipeline:
         self._flush_events(frame_index / fps)
 
     # ---- classification ---------------------------------------------
-    def _classify(self, tid, in_zone, active, idle_dur, moving_fast,
-                  repeated, in_group, on_phone) -> str:
-        if on_phone:
-            return states.POSSIBLE_PHONE
-        if in_group:
-            return states.GROUP_INTERACTION
+    def _base_state(self, in_zone, active, idle_dur, moving_fast,
+                    repeated) -> str:
+        """Zone/movement-derived base state (before group/phone/pose)."""
         if in_zone:
             if active or idle_dur < self.t.idle_seconds:
                 return states.WORKING
@@ -306,6 +353,49 @@ class Pipeline:
         if idle_dur >= self.t.offzone_idle_seconds:
             return states.IDLE
         return states.UNKNOWN
+
+    # ---- pose pass ---------------------------------------------------
+    def _pose_pass(self, frame, ids, coords, ts) -> dict:
+        """Run pose on foreground crops; evaluate rules. Keypoints are mapped
+        back to full-frame coordinates for drawing."""
+        from .keypoints import Keypoints
+
+        out: dict = {}
+        h, w = frame.shape[:2]
+        min_h = self.p.pose.min_person_height_px
+        for box, tid in zip(coords, ids):
+            x1, y1, x2, y2 = map(int, box)
+            if (y2 - y1) < min_h:
+                if self._pose_engine:
+                    self._pose_engine.reset_track(tid)
+                continue
+            cx1, cy1 = max(0, x1), max(0, y1)
+            cx2, cy2 = min(w, x2), min(h, y2)
+            crop = frame[cy1:cy2, cx1:cx2]
+            if crop.size == 0:
+                continue
+            res = self._pose_model(crop, conf=self.p.pose.conf,
+                                   imgsz=640, verbose=False)[0]
+            if res.keypoints is None or len(res.keypoints) == 0:
+                if self._pose_engine:
+                    self._pose_engine.reset_track(tid)
+                continue
+            # pick the largest detected person in the crop
+            kdata = res.keypoints.data.cpu().numpy()  # (n,17,3)
+            best = max(range(len(kdata)),
+                       key=lambda i: (kdata[i][:, 2] > 0.3).sum())
+            kp_local = kdata[best].copy()
+            # map local crop coords -> full frame
+            kp_full = kp_local.copy()
+            kp_full[:, 0] += cx1
+            kp_full[:, 1] += cy1
+
+            labels = []
+            if self._pose_engine:
+                fired = self._pose_engine.evaluate(tid, Keypoints(kp_local), ts)
+                labels = [r.label for r in fired]
+            out[tid] = {"labels": labels, "keypoints": kp_full}
+        return out
 
     # ---- grouping ----------------------------------------------------
     def _grouped_ids(self, floor_pts, ts, tracks) -> set[int]:
@@ -359,6 +449,18 @@ class Pipeline:
         return confirmed
 
     # ---- annotation --------------------------------------------------
+    def _draw_skeleton(self, frame, kp, color):
+        from .keypoints import SKELETON
+        for a, b in SKELETON:
+            if kp[a, 2] >= 0.3 and kp[b, 2] >= 0.3:
+                pa = (int(kp[a, 0]), int(kp[a, 1]))
+                pb = (int(kp[b, 0]), int(kp[b, 1]))
+                cv2.line(frame, pa, pb, color, 2)
+        for i in range(len(kp)):
+            if kp[i, 2] >= 0.3:
+                cv2.circle(frame, (int(kp[i, 0]), int(kp[i, 1])), 3,
+                           (0, 255, 255), -1)
+
     def _annotate(self, frame, frame_tracks):
         for z in self.p.zones:
             col = (255, 180, 0) if z.kind == "work" else (120, 120, 120)
@@ -368,11 +470,14 @@ class Pipeline:
         for tid, info in frame_tracks.items():
             x1, y1, x2, y2 = info["box"]
             state = info["state"]
-            col = states.COLORS[state]
+            col = states.COLORS.get(state, (200, 0, 255))
             cv2.rectangle(frame, (x1, y1), (x2, y2), col, 2)
             cv2.circle(frame, ((x1 + x2) // 2, y2), 4, col, -1)
             cv2.putText(frame, f"T{tid} {state}", (x1, max(20, y1 - 7)),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.55, col, 2)
+            kp = info.get("keypoints")
+            if kp is not None and self.p.pose.draw_skeleton:
+                self._draw_skeleton(frame, kp, col)
 
     # ---- CSV export --------------------------------------------------
     def timeline_df(self) -> pd.DataFrame:
@@ -396,6 +501,43 @@ class Pipeline:
                       + times.get(states.GROUP_INTERACTION, 0)
                       + times.get(states.REPEATED_MOVEMENT, 0)
                       + times.get(states.POSSIBLE_PHONE, 0))
+            scored = prod + review
+            row["advisory_active_pct"] = (round(100 * prod / scored, 1)
+                                          if scored else None)
+            rows.append(row)
+        return pd.DataFrame(rows)
+
+    # ---- smoothed views (for report + re-annotation) -----------------
+    def smoothed_track_states(self) -> dict[int, tuple[list[int], list[str]]]:
+        """Apply temporal smoothing to each track's raw per-frame states."""
+        from .smoothing import SmoothingConfig, smooth_track
+        cfg = SmoothingConfig(
+            enabled=self.p.smoothing.enabled,
+            median_window=self.p.smoothing.median_window,
+            min_state_seconds=self.p.smoothing.min_state_seconds,
+            bridge_gap_seconds=self.p.smoothing.bridge_gap_seconds,
+        )
+        out: dict[int, tuple[list[int], list[str]]] = {}
+        for tid, seq in self.raw_track_states.items():
+            frames = [f for f, _ in seq]
+            raw = [s for _, s in seq]
+            out[tid] = (frames, smooth_track(frames, raw, self.p.fps, cfg))
+        return out
+
+    def smoothed_summary_df(self) -> pd.DataFrame:
+        """Per-track state totals computed from SMOOTHED states."""
+        from collections import Counter
+        rows = []
+        for tid, (frames, sm) in self.smoothed_track_states().items():
+            c = Counter(sm)
+            row = {"track_id": tid}
+            per = 1.0 / self.p.fps
+            for s in states.ALL_STATES:
+                row[s.lower() + "_s"] = round(c.get(s, 0) * per, 1)
+            prod = (c.get(states.WORKING, 0) + c.get(states.TRANSIT, 0)) * per
+            review = sum(c.get(s, 0) for s in (
+                states.WAITING, states.IDLE, states.GROUP_INTERACTION,
+                states.REPEATED_MOVEMENT, states.POSSIBLE_PHONE)) * per
             scored = prod + review
             row["advisory_active_pct"] = (round(100 * prod / scored, 1)
                                           if scored else None)
@@ -430,11 +572,16 @@ def analyze(profile: Profile, output_dir: Path | None = None,
     tl = pipe.timeline_df(); tl.to_csv(out / "timeline.csv", index=False)
     ev = pipe.events_df(); ev.to_csv(out / "events.csv", index=False)
     sm = pipe.summary_df(); sm.to_csv(out / "track_summary.csv", index=False)
+    pipe.smoothed_summary_df().to_csv(out / "track_summary_smoothed.csv",
+                                      index=False)
+    from .report import build_report
+    report_path = build_report(pipe, profile, out / "report.html", ev)
     return {
         "annotated": str(out / "annotated.mp4") if write_video else None,
         "timeline": str(out / "timeline.csv"),
         "events": str(out / "events.csv"),
         "summary": str(out / "track_summary.csv"),
+        "report": str(report_path),
         "seconds": round(time.time() - t0, 1),
     }
 

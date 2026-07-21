@@ -64,13 +64,18 @@ class AnalysisWorker(QThread):
 
             out = self.output_dir
             pipe.timeline_df().to_csv(out / "timeline.csv", index=False)
-            pipe.events_df().to_csv(out / "events.csv", index=False)
+            ev = pipe.events_df(); ev.to_csv(out / "events.csv", index=False)
             pipe.summary_df().to_csv(out / "track_summary.csv", index=False)
+            pipe.smoothed_summary_df().to_csv(
+                out / "track_summary_smoothed.csv", index=False)
+            from .report import build_report
+            report_path = build_report(pipe, self.profile, out / "report.html", ev)
             self.finished_ok.emit({
                 "annotated": str(out / "annotated.mp4") if self.write_video else None,
                 "timeline": str(out / "timeline.csv"),
                 "events": str(out / "events.csv"),
                 "summary": str(out / "track_summary.csv"),
+                "report": str(report_path),
                 "stopped": self._stop,
             })
         except Exception as exc:  # surface to the UI rather than crashing

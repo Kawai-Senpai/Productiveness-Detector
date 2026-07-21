@@ -59,14 +59,20 @@ class FloorTransform:
 @dataclass
 class Thresholds:
     # detection / tracking
-    conf: float = 0.12
+    # (calibrated on the shop clip: conf 0.20 gives same person count as 0.12
+    #  with less machine-noise risk; imgsz 1280 finds all but the tiniest rear
+    #  workers — raise to 1536 to chase those.)
+    conf: float = 0.20
     imgsz: int = 1280
     tracker: str = "bytetrack.yaml"
     track_buffer: int = 60
     # motion / idle
+    # (calibrated: median box motion ratio ~0.023, p75 ~0.072 — 0.045 sits
+    #  between so standing/compression-noise isn't flagged active while real
+    #  work is. norm-speed p70 ~0.10 => walking.)
     move_threshold: float = 0.10       # height-normalised px speed (fallback)
     speed_mps: float = 0.35            # floor speed for WALKING (transform on)
-    motion_threshold: float = 0.025    # fraction of changed pixels in the box
+    motion_threshold: float = 0.045    # fraction of changed pixels in the box
     idle_seconds: float = 45.0
     offzone_idle_seconds: float = 60.0
     # grouping
@@ -93,6 +99,38 @@ class ProcessRange:
 
 
 @dataclass
+class PoseSettings:
+    """Pose model + user rules. Rules stored as plain dicts here; the pipeline
+    hydrates them into PoseRule objects (avoids a circular import)."""
+
+    enabled: bool = False
+    pose_weights: str = "yolo11n-pose.pt"
+    min_person_height_px: int = 160   # only run pose on large/near people
+    conf: float = 0.25
+    draw_skeleton: bool = True
+    rules: list[dict] = field(default_factory=list)   # PoseRule.to_dict()
+
+
+@dataclass
+class SmoothingSettings:
+    enabled: bool = True
+    median_window: int = 5
+    min_state_seconds: float = 1.0
+    bridge_gap_seconds: float = 1.0
+
+
+def default_priority() -> list[str]:
+    """Default override order (earlier = wins). Pose labels are inserted
+    by the GUI when rules are added; these are the built-in behaviours."""
+    return [
+        "POSSIBLE_PHONE_CALL", "POSSIBLE_PHONE_LOOK",
+        "POSSIBLE_PHONE_INTERACTION", "GROUP_INTERACTION",
+        "REPEATED_MOVEMENT", "WAITING", "WORKING", "TRANSIT",
+        "IDLE", "UNKNOWN",
+    ]
+
+
+@dataclass
 class Profile:
     video_path: str = ""
     video_key: str = ""
@@ -103,6 +141,9 @@ class Profile:
     floor: FloorTransform = field(default_factory=FloorTransform)
     thresholds: Thresholds = field(default_factory=Thresholds)
     process_range: ProcessRange = field(default_factory=ProcessRange)
+    pose: PoseSettings = field(default_factory=PoseSettings)
+    smoothing: SmoothingSettings = field(default_factory=SmoothingSettings)
+    priority: list[str] = field(default_factory=default_priority)
     model_weights: str = "yolo11n.pt"
     phone_model_weights: str = "yolo11n.pt"
 
@@ -117,6 +158,9 @@ class Profile:
         d["floor"] = FloorTransform(**d.get("floor", {}))
         d["thresholds"] = Thresholds(**d.get("thresholds", {}))
         d["process_range"] = ProcessRange(**d.get("process_range", {}))
+        d["pose"] = PoseSettings(**d.get("pose", {}))
+        d["smoothing"] = SmoothingSettings(**d.get("smoothing", {}))
+        d.setdefault("priority", default_priority())
         return cls(**d)
 
     def save(self, directory: Path = PROFILE_DIR) -> Path:

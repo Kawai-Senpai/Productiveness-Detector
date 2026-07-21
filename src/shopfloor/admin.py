@@ -26,7 +26,9 @@ from PySide6.QtWidgets import (
 
 from . import paths
 from .gui_canvas import MODE_FLOOR, MODE_ZONE, FrameCanvas
+from .gui_tabs import PosesTab, PriorityTab
 from .gui_worker import AnalysisWorker
+from .pose_rules import PoseRule
 from .profile import (Profile, Thresholds, load_profile, new_profile,
                       video_key_for)
 
@@ -118,10 +120,18 @@ class AdminWindow(QWidget):
 
         self.tabs = QTabWidget()
         self.tabs.addTab(self._build_setup_tab(), "Setup")
+        self.poses_tab = PosesTab(self._current_frame)
+        self.priority_tab = PriorityTab()
+        self.tabs.addTab(self.poses_tab, "Poses")
+        self.tabs.addTab(self.priority_tab, "Priority")
         self.tabs.addTab(self._build_run_tab(), "Run / Review")
 
         root = QVBoxLayout(self)
         root.addWidget(self.tabs)
+
+    def _current_frame(self):
+        """Return the frame currently shown on the setup canvas (for the tester)."""
+        return getattr(self.canvas, "_frame", None)
 
     # =================================================================
     # SETUP TAB
@@ -186,12 +196,12 @@ class AdminWindow(QWidget):
         # thresholds (the important tuners; rest use defaults)
         tg = QGroupBox("Tuning")
         form = QFormLayout(tg)
-        self.sp_conf = self._dspin(0.01, 0.9, 0.01, 0.12)
+        self.sp_conf = self._dspin(0.01, 0.9, 0.01, 0.20)
         self.sp_imgsz = self._spin(320, 1920, 64, 1280)
         self.sp_buffer = self._spin(15, 300, 5, 60)
         self.sp_idle = self._dspin(5, 300, 1, 45)
         self.sp_offidle = self._dspin(5, 300, 1, 60)
-        self.sp_motion = self._dspin(0.005, 0.2, 0.005, 0.025)
+        self.sp_motion = self._dspin(0.005, 0.2, 0.005, 0.045)
         self.sp_move = self._dspin(0.01, 1.0, 0.01, 0.10)
         self.chk_phone = QCheckBox("Phone detection (experimental)")
         self.chk_phone.setChecked(True)
@@ -204,6 +214,23 @@ class AdminWindow(QWidget):
         form.addRow("move thresh (px)", self.sp_move)
         form.addRow(self.chk_phone)
         controls.addWidget(tg)
+
+        # pose + smoothing
+        pg = QGroupBox("Pose & smoothing")
+        pform = QFormLayout(pg)
+        self.chk_pose = QCheckBox("Enable pose detection (define rules in Poses tab)")
+        self.sp_pose_minh = self._spin(60, 800, 10, 160)
+        self.chk_skeleton = QCheckBox("Draw skeletons on video"); self.chk_skeleton.setChecked(True)
+        self.chk_smooth = QCheckBox("Smooth states (remove flicker)"); self.chk_smooth.setChecked(True)
+        self.sp_smooth_win = self._spin(1, 31, 2, 5)
+        self.sp_smooth_min = self._dspin(0.0, 30.0, 0.5, 1.0)
+        pform.addRow(self.chk_pose)
+        pform.addRow("pose min height px", self.sp_pose_minh)
+        pform.addRow(self.chk_skeleton)
+        pform.addRow(self.chk_smooth)
+        pform.addRow("smooth window (frames)", self.sp_smooth_win)
+        pform.addRow("min state seconds", self.sp_smooth_min)
+        controls.addWidget(pg)
 
         # save
         btn_save = QPushButton("Save profile")
@@ -237,6 +264,27 @@ class AdminWindow(QWidget):
         row.addWidget(slider, 1)
         row.addWidget(label)
         return box
+
+    def _jump_to(self, edit: QLineEdit, slider: QSlider):
+        """Set a slider from a typed time. Interprets the value as elapsed
+        H:MM:SS; if it's >= the recording's wall-clock start hour and a start
+        datetime is known, treat it as wall-clock time-of-day instead."""
+        if not self.profile:
+            return
+        secs = parse_time_to_seconds(edit.text())
+        if secs is None:
+            QMessageBox.warning(self, "Bad time", "Use H:MM:SS, MM:SS or seconds.")
+            return
+        fps = self.profile.fps
+        total_s = self.total_frames / fps
+        # wall-clock interpretation: typed time-of-day after the start time
+        if self.start_dt is not None and ":" in edit.text():
+            start_secs = (self.start_dt.hour * 3600 + self.start_dt.minute * 60
+                          + self.start_dt.second)
+            if secs >= start_secs and (secs - start_secs) <= total_s:
+                secs = secs - start_secs
+        frame = int(round(min(max(0, secs), total_s) * fps))
+        slider.setValue(min(frame, self.total_frames - 1))
 
     def _frame_time_str(self, frame_idx: int) -> str:
         """'H:MM:SS elapsed  (HH:MM:SS wall)' for a frame index."""
@@ -295,8 +343,11 @@ class AdminWindow(QWidget):
         self.btn_run.clicked.connect(self.run_analysis)
         self.btn_stop = QPushButton("Stop"); self.btn_stop.setEnabled(False)
         self.btn_stop.clicked.connect(self.stop_analysis)
+        self.btn_report = QPushButton("Open report"); self.btn_report.setEnabled(False)
+        self.btn_report.clicked.connect(self._open_report)
+        self._last_report = None
         ctl.addWidget(self.chk_write); ctl.addWidget(self.btn_run)
-        ctl.addWidget(self.btn_stop); ctl.addStretch()
+        ctl.addWidget(self.btn_stop); ctl.addWidget(self.btn_report); ctl.addStretch()
         layout.addLayout(ctl)
 
         self.progress = QProgressBar()
@@ -393,6 +444,16 @@ class AdminWindow(QWidget):
         self.sp_motion.setValue(t.motion_threshold)
         self.sp_move.setValue(t.move_threshold)
         self.chk_phone.setChecked(t.phone_enabled)
+        # pose + smoothing
+        self.chk_pose.setChecked(p.pose.enabled)
+        self.sp_pose_minh.setValue(p.pose.min_person_height_px)
+        self.chk_skeleton.setChecked(p.pose.draw_skeleton)
+        self.chk_smooth.setChecked(p.smoothing.enabled)
+        self.sp_smooth_win.setValue(p.smoothing.median_window)
+        self.sp_smooth_min.setValue(p.smoothing.min_state_seconds)
+        # tabs
+        self.poses_tab.set_rules([PoseRule.from_dict(r) for r in p.pose.rules])
+        self.priority_tab.set_priority(p.priority)
         if p.process_range.start_frame:
             self.range_start.setValue(p.process_range.start_frame)
         if p.process_range.end_frame >= 0:
@@ -434,6 +495,18 @@ class AdminWindow(QWidget):
         t.motion_threshold = self.sp_motion.value()
         t.move_threshold = self.sp_move.value()
         t.phone_enabled = self.chk_phone.isChecked()
+        # pose settings + rules
+        p.pose.enabled = self.chk_pose.isChecked()
+        p.pose.min_person_height_px = self.sp_pose_minh.value()
+        p.pose.draw_skeleton = self.chk_skeleton.isChecked()
+        p.pose.rules = [r.to_dict() for r in self.poses_tab.rules]
+        # smoothing
+        p.smoothing.enabled = self.chk_smooth.isChecked()
+        p.smoothing.median_window = self.sp_smooth_win.value()
+        p.smoothing.min_state_seconds = self.sp_smooth_min.value()
+        # priority: merge any pose labels, then read the ordered list
+        self.priority_tab.merge_labels([r.label for r in self.poses_tab.rules])
+        p.priority = self.priority_tab.get_priority()
         p.process_range.start_frame = self.range_start.value()
         p.process_range.end_frame = self.range_end.value()
         return p
@@ -494,10 +567,18 @@ class AdminWindow(QWidget):
             self.model_events.setDataFrame(pd.read_csv(res["events"]))
         except Exception:
             pass
+        self._last_report = res.get("report")
+        self.btn_report.setEnabled(bool(self._last_report))
         msg = "Stopped early. " if res.get("stopped") else "Done. "
         self.lbl_out.setText(msg + "Outputs:\n" +
                              "\n".join(f"  {v}" for k, v in res.items()
                                        if k not in ("stopped",) and v))
+
+    def _open_report(self):
+        if self._last_report:
+            from PySide6.QtGui import QDesktopServices
+            from PySide6.QtCore import QUrl
+            QDesktopServices.openUrl(QUrl.fromLocalFile(self._last_report))
 
     def _on_fail(self, err: str):
         self.btn_run.setEnabled(True); self.btn_stop.setEnabled(False)
