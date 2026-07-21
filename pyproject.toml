@@ -1,0 +1,32 @@
+[project]
+name = "shopfloor-activity"
+version = "0.1.0"
+description = "Fixed-camera shop-floor activity estimator: person tracking, work zones, motion/idle timers, grouping and trajectory analysis. Reports observable behaviours, not employee productivity."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "ultralytics>=8.3.0",
+    "lap>=0.5.12",            # ByteTrack association (else ultralytics auto-installs)
+    "supervision>=0.24.0",
+    "opencv-python>=4.9.0",
+    "numpy>=1.26.0",
+    "pandas>=2.1.0",
+    "scikit-learn>=1.4.0",
+    "PySide6>=6.6.0",
+]
+
+[project.scripts]
+shopfloor-admin = "shopfloor.admin:main"
+shopfloor-run = "shopfloor.pipeline:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/shopfloor"]
+
+[tool.uv]
+# Use the CUDA build of torch; ultralytics pulls torch transitively.
+# torch 2.9 + cu126 is already present in the base interpreter, but we pin
+# the index here so a fresh sync resolves the GPU build.

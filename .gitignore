@@ -1,3 +1,15 @@
+# large / generated / local-only
 docs
 data
 models
+tests
+output
+.venv
+.cache
+__pycache__/
+*.pyc
+uv.lock
+.env.uv
+
+# keep profiles out of git by default (they reference absolute local paths)
+profiles/*.json
