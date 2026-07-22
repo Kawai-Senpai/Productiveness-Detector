@@ -140,7 +140,9 @@ class Pipeline:
         oy, ox = int(th * ov), int(tw * ov)
         conf = self.t.conf
 
-        dets: list[list[float]] = []
+        # Gather every tile crop and its full-frame offset first.
+        crops: list[np.ndarray] = []
+        offsets: list[tuple[int, int]] = []
         for i in range(rows):
             for j in range(cols):
                 y0, y1 = max(0, i * th - oy), min(h, (i + 1) * th + oy)
@@ -148,14 +150,31 @@ class Pipeline:
                 crop = frame[y0:y1, x0:x1]
                 if crop.size == 0:
                     continue
-                r = self._model(crop, conf=conf,
-                                imgsz=self.t.effective_sub_imgsz(),
-                                classes=[PERSON_CLASS], verbose=False)[0]
-                if r.boxes is None or not len(r.boxes):
-                    continue
-                for (a, b, c, d), cf in zip(r.boxes.xyxy.cpu().numpy(),
-                                            r.boxes.conf.cpu().numpy()):
-                    dets.append([a + x0, b + y0, c + x0, d + y0, float(cf)])
+                crops.append(crop)
+                offsets.append((x0, y0))
+
+        if not crops:
+            return np.empty((0, 5), dtype=np.float32)
+
+        # One batched inference over all tiles (ultralytics accepts a list and
+        # returns results in the same order) — far faster on GPU than a loop of
+        # single-image calls. Fall back to per-tile if batching is disabled.
+        imgsz = self.t.effective_sub_imgsz()
+        if self.t.tile_batch:
+            results = self._model(crops, conf=conf, imgsz=imgsz,
+                                  classes=[PERSON_CLASS], verbose=False)
+        else:
+            results = [self._model(c, conf=conf, imgsz=imgsz,
+                                   classes=[PERSON_CLASS], verbose=False)[0]
+                       for c in crops]
+
+        dets: list[list[float]] = []
+        for r, (x0, y0) in zip(results, offsets):
+            if r.boxes is None or not len(r.boxes):
+                continue
+            for (a, b, c, d), cf in zip(r.boxes.xyxy.cpu().numpy(),
+                                        r.boxes.conf.cpu().numpy()):
+                dets.append([a + x0, b + y0, c + x0, d + y0, float(cf)])
 
         if not dets:
             return np.empty((0, 5), dtype=np.float32)
@@ -619,6 +638,33 @@ class Pipeline:
         # clusters come back as noise and only some members get flagged.
         labels = DBSCAN(eps=self.t.group_eps_m,
                         min_samples=self.t.group_min_size).fit_predict(pts)
+        # Depth sanity: a floor point far from the camera is noisy — a small
+        # pixel error at the base maps to metres on the floor — so a distant
+        # worker can drift into a near huddle's cluster. People genuinely
+        # together are at the same depth, hence a similar apparent box height.
+        # Drop any cluster member whose box height is off the cluster's median
+        # by more than group_max_height_ratio. (This is the "base-near-head =>
+        # different depth => not a group" rule, measured via apparent height.)
+        lab_of = dict(zip(ids, labels))
+        heights = {tid: tracks[tid]._ctx[6] for tid in ids}   # box_h
+        ratio = max(1.0, self.t.group_max_height_ratio)
+        cluster_h: dict[int, list[float]] = defaultdict(list)
+        for tid, lab in lab_of.items():
+            if lab != -1:
+                cluster_h[lab].append(heights[tid])
+        median_h = {lab: float(np.median(hs)) for lab, hs in cluster_h.items()}
+        for tid in ids:
+            lab = lab_of[tid]
+            if lab == -1:
+                continue
+            m = median_h.get(lab, 0.0)
+            h = heights[tid]
+            if m > 0 and (h > m * ratio or h < m / ratio):
+                lab_of[tid] = -1          # too different in depth — not grouped
+
+        # Recount cluster sizes after the depth filter so a cluster that lost
+        # members below the minimum stops counting as a group.
+        labels = [lab_of[t] for t in ids]
         # Keep every member of a cluster, including points DBSCAN calls
         # "border" rather than "core": standing in a huddle is what matters,
         # not whether you happen to be at its centre.
@@ -781,9 +827,35 @@ class Pipeline:
 
     # ---- CSV export --------------------------------------------------
     def timeline_df(self) -> pd.DataFrame:
-        return pd.DataFrame(self.timeline_rows,
+        # Re-key onto reconciled ids so the same person is one track everywhere
+        # (events_df and the smoothed summary are already reconciled; the raw
+        # timeline used to disagree, showing one person as several tracks).
+        # timeline_rows are [time_s, track_id, state, work_zone, speed, motion].
+        mapping = self.reconcile_tracks()
+        rows = [[r[0], mapping.get(r[1], r[1])] + list(r[2:])
+                for r in self.timeline_rows]
+        return pd.DataFrame(rows,
                             columns=["time_s", "track_id", "state", "work_zone",
                                      "speed", "motion"])
+
+    def tracks_detail_df(self) -> pd.DataFrame:
+        """Per-frame reconciled boxes — enough to rebuild the report (real
+        crops, reconciliation) later without re-running detection.
+
+        Columns: frame, time_s, track_id (reconciled), x1, y1, x2, y2.
+        """
+        mapping = self.reconcile_tracks()
+        per = 1.0 / self.p.fps
+        rows = []
+        for tid, seq in self.track_boxes.items():
+            cid = mapping.get(tid, tid)
+            for f, x1, y1, x2, y2 in seq:
+                rows.append([f, round(f * per, 3), cid,
+                             round(x1, 1), round(y1, 1),
+                             round(x2, 1), round(y2, 1)])
+        rows.sort(key=lambda r: (r[0], r[2]))
+        return pd.DataFrame(rows, columns=["frame", "time_s", "track_id",
+                                           "x1", "y1", "x2", "y2"])
 
     def events_df(self) -> pd.DataFrame:
         # Re-key onto reconciled ids so events line up with the track cards.
@@ -1040,6 +1112,9 @@ def analyze(profile: Profile, output_dir: Path | None = None,
 
     tl = pipe.timeline_df(); tl.to_csv(out / "timeline.csv", index=False)
     ev = pipe.events_df(); ev.to_csv(out / "events.csv", index=False)
+    # per-frame reconciled boxes: lets a report be rebuilt later with real
+    # person crops and reconciliation, no re-detection needed.
+    pipe.tracks_detail_df().to_csv(out / "tracks_detail.csv", index=False)
     sm = pipe.summary_df(); sm.to_csv(out / "track_summary.csv", index=False)
     pipe.smoothed_summary_df().to_csv(out / "track_summary_smoothed.csv",
                                       index=False)
@@ -1054,6 +1129,7 @@ def analyze(profile: Profile, output_dir: Path | None = None,
         "output_dir": str(out),
         "annotated": str(out / "annotated.mp4") if write_video else None,
         "timeline": str(out / "timeline.csv"),
+        "tracks_detail": str(out / "tracks_detail.csv"),
         "events": str(out / "events.csv"),
         "summary": str(out / "track_summary.csv"),
         "scene": str(scene_csv) if scene_csv else None,

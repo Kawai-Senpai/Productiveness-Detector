@@ -147,25 +147,72 @@ def _fmt_hms(seconds: float) -> str:
 
 
 def _timeline_svg(frames, sm_states, fps, offset_s, hexfn=_hex,
-                  width=760, height=34) -> str:
-    """A horizontal strip coloured by state over time. Each segment is a button
-    that seeks the video to its (video-relative) start time via data-t."""
+                  width=760, height=34, relabel=None, titlefn=None) -> str:
+    """A horizontal strip coloured over time, on the video's frame axis. Each
+    segment is a button that seeks the video to its (video-relative) start.
+
+    All three per-track strips share this same ``x = (frame - f0)/span`` axis so
+    a vertical column means the *same instant* in every strip — the split, the
+    state and the timeline line up as one scale.
+
+    ``relabel(state) -> label`` optionally maps each frame to a coarser label
+    (e.g. state -> productive/unproductive) *before* segmenting, so contiguous
+    same-label frames merge into chronological blocks that still align in time.
+    ``hexfn`` / ``titlefn`` then colour and describe those labels.
+    """
     if not frames:
         return ""
+    seq = [relabel(s) for s in sm_states] if relabel else sm_states
     f0, f1 = frames[0], frames[-1]
     span = max(1, f1 - f0)
     parts = [f'<svg viewBox="0 0 {width} {height}" width="100%" '
              f'height="{height}" preserveAspectRatio="none" '
              f'role="img" class="tl">']
-    for seg in segments_from_states(frames, sm_states, fps):
+    for seg in segments_from_states(frames, seq, fps):
         x = (seg["start_frame"] - f0) / span * width
         w = max(0.5, (seg["end_frame"] - seg["start_frame"] + 1) / span * width)
         vt = max(0.0, seg["start_s"] - offset_s)
+        if titlefn:
+            title = titlefn(seg)
+        else:
+            title = (f'{html.escape(seg["state"])} — click to seek to '
+                     f'{seg["start_s"]:.0f}s')
         parts.append(
             f'<rect class="seg" x="{x:.1f}" y="0" width="{w:.1f}" '
             f'height="{height}" fill="{hexfn(seg["state"])}" data-t="{vt:.2f}">'
-            f'<title>{html.escape(seg["state"])} — click to seek to '
-            f'{seg["start_s"]:.0f}s</title></rect>')
+            f'<title>{title}</title></rect>')
+    parts.append("</svg>")
+    return "".join(parts)
+
+
+def _events_strip(ev, offset_s, frames, fps, cmap,
+                  width=760, height=34) -> str:
+    """Notable events as spans on the *same* frame axis as the state strips, so
+    they line up as the third row of the scale. Each span seeks to its start;
+    colour follows the event's productive/unproductive class."""
+    if frames is None or not len(frames):
+        return ""
+    f0, f1 = frames[0], frames[-1]
+    span = max(1, f1 - f0)
+    parts = [f'<svg viewBox="0 0 {width} {height}" width="100%" '
+             f'height="{height}" preserveAspectRatio="none" '
+             f'role="img" class="tl evstrip">']
+    if ev is None or not len(ev):
+        parts.append("</svg>")
+        return "".join(parts)
+    for _, r in ev.sort_values("start_s").iterrows():
+        sf = float(r["start_s"]) * fps
+        ef = float(r["end_s"]) * fps
+        x = (sf - f0) / span * width
+        w = max(2.0, (ef - sf) / span * width)
+        vt = max(0.0, float(r["start_s"]) - offset_s)
+        cls = cmap.get(str(r["event"]), profile_mod.NEUTRAL)
+        col = _CLASS_HEX.get(cls, _CLASS_HEX[profile_mod.NEUTRAL])
+        parts.append(
+            f'<rect class="seg" x="{x:.1f}" y="4" width="{w:.1f}" '
+            f'height="{height - 8}" rx="3" fill="{col}" data-t="{vt:.2f}">'
+            f'<title>{html.escape(str(r["event"]))} — {r["start_s"]:.0f}s '
+            f'({r["duration_s"]:.1f}s) — click to seek</title></rect>')
     parts.append("</svg>")
     return "".join(parts)
 
@@ -347,8 +394,12 @@ def build_report(pipe, profile, out_path: Path, events_df: pd.DataFrame,
               <button class="chip" data-t="{seek_first:.2f}">▶ jump to first sighting</button>
             </div>
           </div>
-          <div class="lbl">Productive vs unproductive</div>
-          {_split_bar(secs)}
+          <div class="lbl">Productive vs unproductive — over time, click to seek</div>
+          {_timeline_svg(frames, sm, fps, offset_s,
+                         hexfn=lambda c: _CLASS_HEX.get(c, _CLASS_HEX[profile_mod.NEUTRAL]),
+                         relabel=lambda s: cmap.get(s, profile_mod.NEUTRAL),
+                         titlefn=lambda seg: (f'{_CLASS_TITLE.get(seg["state"], seg["state"])}'
+                                              f' — click to seek to {seg["start_s"]:.0f}s'))}
           <div class="split-nums">
             <span><i style="background:{_CLASS_HEX[profile_mod.PRODUCTIVE]}"></i>
               productive {_fmt_hms(secs[profile_mod.PRODUCTIVE])}</span>
@@ -357,10 +408,10 @@ def build_report(pipe, profile, out_path: Path, events_df: pd.DataFrame,
             <span><i style="background:{_CLASS_HEX[profile_mod.NEUTRAL]}"></i>
               neutral {_fmt_hms(secs[profile_mod.NEUTRAL])}</span>
           </div>
-          <div class="lbl">Time in state (smoothed)</div>
-          {_breakdown_svg(counter, per)}
-          <div class="lbl">Timeline — click to seek</div>
+          <div class="lbl">Time in state — same scale, click to seek</div>
           {_timeline_svg(frames, sm, fps, offset_s)}
+          <div class="lbl">Notable events — same scale, click to seek</div>
+          {_events_strip(ev, offset_s, frames, fps, cmap)}
           <div class="cols">
             <div><div class="lbl">Breakdown — click a header to sort</div>
               <table class="st sortable"><thead><tr>
@@ -432,14 +483,23 @@ def build_report(pipe, profile, out_path: Path, events_df: pd.DataFrame,
     # "at time T, who was productive and doing what?".
     bucket_s = max(5.0, round(total_span_s / 60.0)) if total_span_s else 5.0
     buckets: dict[int, Counter] = {}
-    who: dict[int, dict[str, list[str]]] = {}
+    who: dict[int, dict[str, list[tuple[int, str]]]] = {}
     for tid in order:
         frames, sm = smoothed[tid]
         for f, st in zip(frames, sm):
             b = int((f * per) // bucket_s)
             buckets.setdefault(b, Counter())[st] += 1
             cls = cmap.get(st, profile_mod.NEUTRAL)
-            who.setdefault(b, {}).setdefault(cls, []).append(f"T{tid} {st}")
+            who.setdefault(b, {}).setdefault(cls, []).append((tid, st))
+
+    # Small square avatars per track, built once, so the by-time view can show
+    # *who* each chip is (a track number alone means nothing — same reason the
+    # per-person cards carry a snapshot).
+    avatars: dict[int, str] = {}
+    for tid in order:
+        snap = pipe.snapshots.get(tid)
+        if snap:
+            avatars[tid] = _thumb_data_uri(snap[1], height=40)
 
     time_rows = ""
     for b in sorted(buckets):
@@ -452,10 +512,16 @@ def build_report(pipe, profile, out_path: Path, events_df: pd.DataFrame,
 
         def _chips(cls):
             seen, outp = set(), []
-            for n in names.get(cls, []):
-                if n not in seen:
-                    seen.add(n)
-                    outp.append(f'<span class="who {cls}">{html.escape(n)}</span>')
+            for tid, st in names.get(cls, []):
+                if tid in seen:
+                    continue
+                seen.add(tid)
+                av = avatars.get(tid)
+                img = (f'<img class="who-av" src="{av}" alt="">' if av
+                       else '<i class="who-av noav"></i>')
+                outp.append(
+                    f'<span class="who {cls}">{img}'
+                    f'<span class="who-tx">T{tid} {html.escape(st)}</span></span>')
             return "".join(outp) or '<span class="muted">—</span>'
 
         time_rows += (
@@ -611,6 +677,10 @@ svg.tl,svg.bd{{border-radius:5px;display:block;background:var(--surface2);
 svg.tl .seg{{cursor:pointer;transition:opacity .12s}}
 svg.tl:hover .seg{{opacity:.55}}
 svg.tl .seg:hover{{opacity:1;stroke:var(--ink);stroke-width:1.5}}
+/* The three per-track strips share one frame axis; keep them flush so a
+   vertical column reads as the same instant across split / state / events. */
+.trackcard svg.tl{{margin-bottom:2px}}
+svg.tl.evstrip{{background:var(--surface2)}}
 .chips{{display:flex;flex-wrap:wrap;gap:7px;margin-top:4px}}
 .chip{{font:inherit;font-size:12px;cursor:pointer;border:1px solid var(--line);
   background:var(--surface2);color:var(--ink);padding:4px 10px;border-radius:999px;
@@ -653,9 +723,12 @@ svg.donut .dn-k{{font:500 10.5px system-ui,sans-serif;fill:var(--muted);
   border-radius:7px}}
 .vbtn.on{{background:var(--accent);border-color:var(--accent);
   color:var(--accent-ink);font-weight:600}}
-.who{{display:inline-block;font-size:11px;padding:1px 7px;margin:1px 3px 1px 0;
-  border-radius:4px;white-space:nowrap;border:1px solid var(--line);
-  background:var(--surface2)}}
+.who{{display:inline-flex;align-items:center;gap:5px;font-size:11px;
+  padding:2px 7px 2px 3px;margin:2px 4px 2px 0;border-radius:999px;
+  white-space:nowrap;border:1px solid var(--line);background:var(--surface2)}}
+.who .who-av{{width:20px;height:20px;border-radius:50%;object-fit:cover;
+  display:block;flex:none}}
+.who .who-av.noav{{background:var(--line)}}
 .who.productive{{border-color:#1f9d55;color:#157a41;background:#f0faf4}}
 .who.unproductive{{border-color:#d64545;color:#b5302f;background:#fdf1f1}}
 td.num{{text-align:right;font-variant-numeric:tabular-nums}}

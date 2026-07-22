@@ -14,3 +14,7 @@ uv.lock
 # keep profiles out of git by default (they reference absolute local paths)
 profiles/*.json
 presets
+
+# docker: source clips folder (mounted at /videos), keep the folder only
+videos/*
+!videos/.gitkeep

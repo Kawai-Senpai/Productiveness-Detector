@@ -1,0 +1,54 @@
+# Shop-floor activity estimator — GPU + X11 GUI.
+#
+# All data folders are bind-mounted from beside this file, so the container
+# reads/writes the same models, videos, presets and outputs you use on the host.
+# Nothing data-like is baked into the image.
+#
+# GPU needs the NVIDIA Container Toolkit on the host. The GUI needs an X server:
+#   - Windows: run VcXsrv (XLaunch) with "Disable access control", then
+#              set DISPLAY=host.docker.internal:0.0 (already the default below).
+#   - Linux:   run  xhost +local:docker  and set DISPLAY=$DISPLAY, and mount
+#              /tmp/.X11-unix (uncomment the Linux block below).
+#
+# Usage:
+#   docker compose up app                       # open the Admin GUI
+#   docker compose run --rm app run /videos/clip.mp4 --preset myzone
+#   docker compose run --rm app run /videos/clip.mp4 --no-video
+
+services:
+  app:
+    image: ${IMAGE:-docker.io/CHANGEME/shopfloor-activity}:${TAG:-latest}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    # X server address. Windows/macOS Docker Desktop resolves the host here;
+    # override to ":0" style on native Linux.
+    environment:
+      - DISPLAY=${DISPLAY:-host.docker.internal:0.0}
+      - QT_X11_NO_MITSHM=1
+      - NVIDIA_VISIBLE_DEVICES=all
+      - NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics
+    # All the folders that sit next to this compose file, mapped in-place so the
+    # container and host share model weights, inputs and results.
+    volumes:
+      - ./models:/app/models          # YOLO weights (large, not baked in)
+      - ./output:/app/output          # reports, CSVs, annotated/stabilized clips
+      - ./presets:/app/presets        # named settings + zone bundles
+      - ./profiles:/app/profiles      # saved per-video profiles
+      - ./data:/app/data              # app state (app_state.json, sqlite, …)
+      - ./.cache:/app/.cache          # framework caches (ultralytics/torch/mpl)
+      - ./videos:/videos              # put source videos here (create if absent)
+      - ./tests/inputs:/app/tests/inputs
+      # --- Linux X11 socket (uncomment on native Linux) ---
+      # - /tmp/.X11-unix:/tmp/.X11-unix:rw
+    # GPU access via the NVIDIA runtime.
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    # Interactive so the GUI/CLI behaves like a foreground app.
+    stdin_open: true
+    tty: true

@@ -1,0 +1,32 @@
+# Keep the build context tiny — everything data-like is bind-mounted at runtime,
+# never copied into the image.
+.venv/
+.cache/
+__pycache__/
+**/__pycache__/
+*.pyc
+.pytest_cache/
+
+# Data folders (bind-mounted via docker-compose instead)
+models/
+output/
+data/
+videos/
+profiles/*.json
+presets/
+docs/
+tests/inputs/
+tests/outputs/
+
+# Local env / git
+.git/
+.gitignore
+.env.uv
+uv.lock
+
+# The docker artefacts themselves
+Dockerfile
+docker-compose.yml
+.dockerignore
+*.bat
+DOCKER.md

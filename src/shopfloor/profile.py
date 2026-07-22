@@ -131,6 +131,10 @@ class Thresholds:
     # carries IDs across both, so a distant worker seen on a tiled frame keeps
     # its track through the cheap frames. 1 = tile every frame (old behaviour).
     tile_every: int = 3
+    # Run all of a frame's tiles through the detector in ONE batched call
+    # instead of a Python loop of single-image calls. Big GPU speedup, same
+    # results. Turn off if a small GPU runs out of memory on the batch.
+    tile_batch: bool = True
     tracker: str = "bytetrack.yaml"
     track_buffer: int = 60
     # motion / idle
@@ -148,6 +152,13 @@ class Thresholds:
     group_eps_m: float = 1.8
     group_min_size: int = 2
     group_confirm_seconds: float = 5.0
+    # Depth sanity for grouping. People truly standing together are at nearly
+    # the same distance from the camera, so their boxes are a similar height on
+    # screen. If one person's base appears near another's head, one is much
+    # closer — their apparent heights differ a lot. A cluster member whose box
+    # height is off the cluster's median by more than this ratio is dropped, so
+    # a far worker no longer joins a near huddle through a noisy floor point.
+    group_max_height_ratio: float = 1.6
     # trajectory (repeated movement)
     traj_window_seconds: float = 30.0
     traj_min_path_m: float = 8.0
