@@ -237,6 +237,13 @@ class SmoothingSettings:
     median_window: int = 5
     min_state_seconds: float = 1.0
     bridge_gap_seconds: float = 1.0
+    # Notable-event consolidation. Events are opened/closed off the *raw*
+    # per-frame state, so a jittery signal (e.g. REPEATED_MOVEMENT blinking
+    # on/off) emits a burst of 0.1s fragments. These merge fragments of the
+    # same (track, kind) separated by a small gap, then drop anything still
+    # too short to be a real occurrence.
+    event_bridge_gap_seconds: float = 1.5
+    event_min_seconds: float = 0.6
     # EMA weight for the new box each frame in the stabilized clip. Lower =
     # steadier boxes (more lag), higher = snappier (more jitter). 0.4 keeps
     # boxes calm while still following real movement.

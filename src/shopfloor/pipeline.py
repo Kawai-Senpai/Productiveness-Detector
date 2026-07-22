@@ -785,6 +785,19 @@ class Pipeline:
         )
         return frames, smooth_track(frames, raw, self.p.fps, cfg)
 
+    def scene_headcount_series(self) -> dict:
+        """Per-frame headcount for the over-time chart: raw + a median-smoothed
+        line, plus the expected-staffing threshold. Empty dict if no scene."""
+        if not self.scene_raw:
+            return {}
+        from .smoothing import median_filter_numeric
+        frames = [f for f, _, _ in self.scene_raw]
+        raw = [hc for _, hc, _ in self.scene_raw]
+        smooth = median_filter_numeric(
+            [float(v) for v in raw], self.p.scene.median_window)
+        return {"frames": frames, "raw": raw, "smooth": smooth,
+                "expected": self.p.scene.expected_people, "fps": self.p.fps}
+
     def scene_timeline_df(self) -> pd.DataFrame:
         """Per-frame scene record with both raw and smoothed staffing state."""
         if not self.scene_raw:
@@ -858,10 +871,19 @@ class Pipeline:
                                            "x1", "y1", "x2", "y2"])
 
     def events_df(self) -> pd.DataFrame:
-        # Re-key onto reconciled ids so events line up with the track cards.
+        # Re-key onto reconciled ids so events line up with the track cards,
+        # then consolidate: a jittery signal emits a burst of ~0.1s fragments,
+        # so we bridge small gaps into one span and drop the rest as noise.
         # event_rows are [track_id, kind, start, end, dur]; track_id is index 0.
+        from .smoothing import consolidate_events
         mapping = self.reconcile_tracks()
         rows = [[mapping.get(r[0], r[0])] + list(r[1:]) for r in self.event_rows]
+        sm = self.p.smoothing
+        if getattr(sm, "enabled", True):
+            rows = consolidate_events(
+                rows,
+                bridge_gap_s=getattr(sm, "event_bridge_gap_seconds", 1.5),
+                min_seconds=getattr(sm, "event_min_seconds", 0.6))
         return pd.DataFrame(rows,
                             columns=["track_id", "event", "start_s", "end_s",
                                      "duration_s"])

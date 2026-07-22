@@ -146,6 +146,164 @@ def _fmt_hms(seconds: float) -> str:
     return f"{h}:{m:02d}:{s:02d}"
 
 
+#: Candidate tick spacings in seconds — the axis picks the smallest that keeps
+#: labels from crowding (aiming for ~6–10 ticks across the strip).
+_TICK_STEPS_S = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600]
+
+
+def _nice_step(total_s: float, target_ticks: int = 8) -> float:
+    """Pick a human-friendly tick interval for a strip spanning ``total_s``."""
+    if total_s <= 0:
+        return 1.0
+    raw = total_s / max(1, target_ticks)
+    for s in _TICK_STEPS_S:
+        if s >= raw:
+            return float(s)
+    return float(_TICK_STEPS_S[-1])
+
+
+def _time_axis_svg(frames, fps, start_dt=None, width=760, height=18) -> str:
+    """A shared ruler for the per-track strip stack: tick marks + time labels on
+    the *same* ``x = (frame - f0)/span`` axis the strips use, so every segment
+    can be read against real time. Labels are wall-clock when a start datetime
+    is known, else elapsed ``m:ss`` from the video start.
+
+    Purely visual — not clickable — so it never competes with the strips for
+    clicks; it just tells you *when*.
+    """
+    if not frames:
+        return ""
+    f0, f1 = frames[0], frames[-1]
+    span_f = max(1, f1 - f0)
+    t0 = f0 / fps
+    t1 = f1 / fps
+    total_s = max(1e-6, t1 - t0)
+    step = _nice_step(total_s)
+
+    def _label(abs_s: float) -> str:
+        # Always label in a *global* clock (wall time if known, else absolute
+        # video time) so ticks mean the same instant on every track's strip —
+        # elapsed-from-strip-start would make each track's "0:00" a different
+        # real moment, defeating the shared scale.
+        if start_dt is not None:
+            from datetime import timedelta
+            return (start_dt + timedelta(seconds=abs_s)).strftime("%H:%M:%S")
+        s = int(round(max(0, abs_s)))
+        m, sec = divmod(s, 60)
+        h, m = divmod(m, 60)
+        return f"{h}:{m:02d}:{sec:02d}" if h else f"{m}:{sec:02d}"
+
+    parts = [f'<svg viewBox="0 0 {width} {height}" width="100%" '
+             f'height="{height}" preserveAspectRatio="none" '
+             f'role="img" class="axis" aria-hidden="true">']
+    # first tick at the first multiple of step at/after t0
+    import math
+    first = math.ceil(t0 / step) * step
+    tick = first
+    while tick <= t1 + 1e-6:
+        x = (tick * fps - f0) / span_f * width
+        # keep labels off the very edges so they don't clip
+        anchor = "middle"
+        if x < 1:
+            x, anchor = 1, "start"
+        elif x > width - 1:
+            x, anchor = width - 1, "end"
+        parts.append(
+            f'<line x1="{x:.1f}" y1="0" x2="{x:.1f}" y2="5" '
+            f'class="ax-tk"/>'
+            f'<text x="{x:.1f}" y="15" text-anchor="{anchor}" '
+            f'class="ax-lb">{_label(tick)}</text>')
+        tick += step
+    parts.append("</svg>")
+    return "".join(parts)
+
+
+def _headcount_svg(series, offset_s, width=760, height=150) -> str:
+    """Headcount over time: raw (thin, faint) + median-smoothed (bold) lines on
+    a shared value axis, with the expected-staffing threshold dashed across and
+    understaffed stretches shaded. Clicking anywhere seeks the video to that
+    moment (an invisible full-height overlay carries per-column data-t).
+
+    ``series`` is the dict from ``Pipeline.scene_headcount_series``.
+    """
+    frames = series.get("frames") or []
+    if len(frames) < 2:
+        return ""
+    raw = series["raw"]; smooth = series["smooth"]
+    fps = series["fps"]; expected = series["expected"]
+    f0, f1 = frames[0], frames[-1]
+    span_f = max(1, f1 - f0)
+    pad_l, pad_r, pad_t, pad_b = 30, 8, 10, 4
+    plot_w = width - pad_l - pad_r
+    plot_h = height - pad_t - pad_b
+    ymax = max(max(raw), expected, 1)
+    ytop = ymax + 1                                   # a little headroom
+
+    def X(fr):
+        return pad_l + (fr - f0) / span_f * plot_w
+
+    def Y(v):
+        return pad_t + (1 - v / ytop) * plot_h
+
+    def _pts(vals):
+        return " ".join(f"{X(fr):.1f},{Y(v):.1f}" for fr, v in zip(frames, vals))
+
+    parts = [f'<svg viewBox="0 0 {width} {height}" width="100%" '
+             f'height="{height}" preserveAspectRatio="none" class="hc" '
+             f'role="img">']
+
+    # understaffed shading: contiguous stretches where smoothed count < expected
+    x0 = None
+    for i, (fr, v) in enumerate(zip(frames, smooth)):
+        under = v < expected
+        if under and x0 is None:
+            x0 = fr
+        if (not under or i == len(frames) - 1) and x0 is not None:
+            xa, xb = X(x0), X(fr)
+            parts.append(f'<rect x="{xa:.1f}" y="{pad_t}" '
+                         f'width="{max(0.5, xb - xa):.1f}" height="{plot_h}" '
+                         f'class="hc-under"/>')
+            x0 = None
+
+    # horizontal gridlines + y labels at integer counts (thin them if tall)
+    stepv = 1 if ytop <= 12 else max(1, round(ytop / 8))
+    v = 0
+    while v <= ymax:
+        y = Y(v)
+        parts.append(f'<line x1="{pad_l}" y1="{y:.1f}" x2="{width - pad_r}" '
+                     f'y2="{y:.1f}" class="hc-grid"/>'
+                     f'<text x="{pad_l - 5}" y="{y + 3:.1f}" '
+                     f'class="hc-yl">{v}</text>')
+        v += stepv
+
+    # expected-staffing threshold
+    yt = Y(expected)
+    parts.append(f'<line x1="{pad_l}" y1="{yt:.1f}" x2="{width - pad_r}" '
+                 f'y2="{yt:.1f}" class="hc-thr"/>'
+                 f'<text x="{width - pad_r}" y="{yt - 3:.1f}" '
+                 f'text-anchor="end" class="hc-thrl">expected {expected}</text>')
+
+    # the two lines: raw faint, smoothed bold
+    parts.append(f'<polyline points="{_pts(raw)}" class="hc-raw"/>')
+    parts.append(f'<polyline points="{_pts(smooth)}" class="hc-smooth"/>')
+
+    # invisible seek overlay: one hair-wide column per sample carrying data-t
+    step = max(1, len(frames) // 400)                 # cap the rect count
+    for i in range(0, len(frames), step):
+        fr = frames[i]
+        xa = X(fr)
+        xb = X(frames[min(i + step, len(frames) - 1)])
+        vt = max(0.0, fr / fps - offset_s)
+        lab = _fmt_hms(fr / fps)
+        parts.append(f'<rect class="hc-seek" x="{xa:.1f}" y="{pad_t}" '
+                     f'width="{max(1.0, xb - xa):.1f}" height="{plot_h}" '
+                     f'fill="transparent" data-t="{vt:.2f}">'
+                     f'<title>{lab} — raw {raw[i]}, smoothed '
+                     f'{smooth[i]:.0f} — click to seek</title></rect>')
+    parts.append("</svg>")
+    return "".join(parts)
+
+
 def _timeline_svg(frames, sm_states, fps, offset_s, hexfn=_hex,
                   width=760, height=34, relabel=None, titlefn=None) -> str:
     """A horizontal strip coloured over time, on the video's frame axis. Each
@@ -255,7 +413,7 @@ def _legend(labels_colors) -> str:
     return '<div class="legend">' + "".join(items) + "</div>"
 
 
-def _scene_section(pipe, profile, offset_s) -> str:
+def _scene_section(pipe, profile, offset_s, start_dt=None) -> str:
     """Whole-floor staffing panel: summary KPIs + a clickable timeline strip."""
     if not getattr(profile, "scene", None) or not profile.scene.enabled:
         return ""
@@ -276,6 +434,24 @@ def _scene_section(pipe, profile, offset_s) -> str:
         for s in spans[:40])
     chips_block = (f'<div class="lbl">Understaffed spans — click to jump</div>'
                    f'<div class="chips">{chips}</div>') if chips else ""
+
+    # headcount line chart (raw vs smoothed) — only if the pipe exposes the
+    # series (older rebuild stand-ins may not).
+    hc_block = ""
+    series = (pipe.scene_headcount_series()
+              if hasattr(pipe, "scene_headcount_series") else None)
+    if series:
+        hc_block = (
+            '<div class="lbl">Headcount over time — raw vs smoothed, '
+            'click to seek</div>'
+            + _headcount_svg(series, offset_s)
+            + _time_axis_svg(series["frames"], series["fps"], start_dt)
+            + '<div class="legend">'
+              '<span class="lg"><i class="hc-key raw"></i>raw</span>'
+              '<span class="lg"><i class="hc-key smooth"></i>smoothed</span>'
+              '<span class="lg"><i class="hc-key thr"></i>expected staffing</span>'
+              '<span class="lg"><i class="hc-key under"></i>understaffed</span>'
+              '</div>')
     return f"""
     <section class="card scene" id="scene">
       <div class="hd"><div class="meta">
@@ -287,8 +463,10 @@ def _scene_section(pipe, profile, offset_s) -> str:
           understaffed {_fmt_hms(summ['understaffed_s'])} &middot;
           {summ['understaffed_segments']} understaffed span(s)</div>
       </div></div>
+      {hc_block}
       <div class="lbl">Staffing timeline (smoothed) — click to seek</div>
       {strip}
+      {_time_axis_svg(frames, fps, start_dt)}
       {_legend([("STAFFED", _scene_hex(states.SCENE_STAFFED)),
                 ("UNDERSTAFFED", _scene_hex(states.SCENE_UNDERSTAFFED))])}
       {chips_block}
@@ -319,9 +497,17 @@ def build_report(pipe, profile, out_path: Path, events_df: pd.DataFrame,
     # order tracks by advisory active time (most-present first)
     order = sorted(smoothed.keys(), key=lambda t: -len(smoothed[t][1]))
 
+    # Friendly display numbers: raw reconciled ids are sparse and jump around
+    # (Track 4, Track 66…). Show clean sequential "Person 1..N" in presence
+    # order, while keeping the real id in data-attributes for seeking/filtering.
+    # #1 is the most-present person.
+    display_no = {tid: i + 1 for i, tid in enumerate(order)}
+    def _name(tid) -> str:
+        return f"Person {display_no.get(tid, '?')}"
+
     start_dt = None
     try:
-        from .admin import parse_start_datetime
+        from .timecode import parse_start_datetime
         start_dt = parse_start_datetime(profile.video_path)
     except Exception:
         pass
@@ -384,9 +570,9 @@ def build_report(pipe, profile, out_path: Path, events_df: pd.DataFrame,
         <section class="card trackcard" data-track="{tid}"
                  data-class="{dominant}" data-pct="{active_pct:.1f}">
           <div class="hd">
-            <div class="thumb">{f'<img src="{thumb}" alt="track {tid}">' if thumb else '<div class="noimg">no snapshot</div>'}</div>
+            <div class="thumb">{f'<img src="{thumb}" alt="{_name(tid)}">' if thumb else '<div class="noimg">no snapshot</div>'}</div>
             <div class="meta">
-              <h2>Track {tid}</h2>
+              <h2>{_name(tid)} <span class="tid">#{tid}</span></h2>
               <div class="kpi"><b style="color:{_CLASS_HEX[dominant]}">
                 {active_pct:.0f}%</b><span>productive (advisory)</span></div>
               <div class="sub">present {_fmt_hms(present_s)} &middot;
@@ -412,6 +598,7 @@ def build_report(pipe, profile, out_path: Path, events_df: pd.DataFrame,
           {_timeline_svg(frames, sm, fps, offset_s)}
           <div class="lbl">Notable events — same scale, click to seek</div>
           {_events_strip(ev, offset_s, frames, fps, cmap)}
+          {_time_axis_svg(frames, fps, start_dt)}
           <div class="cols">
             <div><div class="lbl">Breakdown — click a header to sort</div>
               <table class="st sortable"><thead><tr>
@@ -521,7 +708,7 @@ def build_report(pipe, profile, out_path: Path, events_df: pd.DataFrame,
                        else '<i class="who-av noav"></i>')
                 outp.append(
                     f'<span class="who {cls}">{img}'
-                    f'<span class="who-tx">T{tid} {html.escape(st)}</span></span>')
+                    f'<span class="who-tx">{_name(tid)} · {html.escape(st)}</span></span>')
             return "".join(outp) or '<span class="muted">—</span>'
 
         time_rows += (
@@ -554,7 +741,8 @@ def build_report(pipe, profile, out_path: Path, events_df: pd.DataFrame,
     label_opts = "".join(
         f'<option value="{html.escape(s)}">{html.escape(s)}</option>'
         for s, n in sorted(floor_counter.items(), key=lambda kv: -kv[1]) if n)
-    track_opts = "".join(f'<option value="{t}">Track {t}</option>' for t in order)
+    track_opts = "".join(f'<option value="{t}">{_name(t)} (#{t})</option>'
+                         for t in order)
     filter_bar = f"""
     <section class="card filters" id="filters">
       <div class="lbl">Filter</div>
@@ -665,6 +853,8 @@ h1{{font-size:17px;margin:0;letter-spacing:.01em;font-weight:600}}
   justify-content:center;background:var(--surface2);color:var(--muted);
   border-radius:8px;font-size:11px;text-align:center}}
 .meta h2{{margin:0;font-size:15px;font-weight:600}}
+.meta h2 .tid{{font-size:11px;font-weight:500;color:var(--muted);
+  margin-left:5px;font-variant-numeric:tabular-nums}}
 .kpi{{display:flex;align-items:baseline;gap:7px;margin:3px 0}}
 .kpi b{{font-size:26px;letter-spacing:-.02em;font-weight:600}}
 .kpi span{{color:var(--muted);font-size:12px}}
@@ -681,6 +871,33 @@ svg.tl .seg:hover{{opacity:1;stroke:var(--ink);stroke-width:1.5}}
    vertical column reads as the same instant across split / state / events. */
 .trackcard svg.tl{{margin-bottom:2px}}
 svg.tl.evstrip{{background:var(--surface2)}}
+/* shared time ruler under the strip stack: ticks + labels, read against the
+   same axis. Not interactive — purely a scale. */
+svg.axis{{display:block;margin:1px 0 4px;overflow:visible}}
+svg.axis .ax-tk{{stroke:var(--muted);stroke-width:1}}
+svg.axis .ax-lb{{font:500 9.5px system-ui,sans-serif;fill:var(--muted)}}
+/* headcount line chart */
+svg.hc{{display:block;background:var(--surface2);border:1px solid var(--line);
+  border-radius:5px;overflow:visible}}
+svg.hc .hc-grid{{stroke:var(--line);stroke-width:1}}
+svg.hc .hc-yl{{font:500 9px system-ui,sans-serif;fill:var(--muted);
+  text-anchor:end}}
+svg.hc .hc-under{{fill:#d64545;opacity:.09}}
+svg.hc .hc-thr{{stroke:#d64545;stroke-width:1.3;stroke-dasharray:5 4;opacity:.8}}
+svg.hc .hc-thrl{{font:600 9px system-ui,sans-serif;fill:#b5302f}}
+svg.hc .hc-raw{{fill:none;stroke:#9aa1ab;stroke-width:1;opacity:.7;
+  vector-effect:non-scaling-stroke}}
+svg.hc .hc-smooth{{fill:none;stroke:#1f2937;stroke-width:2;
+  stroke-linejoin:round;vector-effect:non-scaling-stroke}}
+svg.hc .hc-seek{{cursor:pointer}}
+svg.hc .hc-seek:hover{{fill:rgba(31,41,55,.06)!important}}
+.hc-key{{width:16px;height:0;border-top-width:3px;border-top-style:solid;
+  display:inline-block;vertical-align:middle}}
+.hc-key.raw{{border-top-color:#9aa1ab}}
+.hc-key.smooth{{border-top-color:#1f2937}}
+.hc-key.thr{{border-top-style:dashed;border-top-color:#d64545}}
+.hc-key.under{{height:11px;border:0;border-radius:3px;
+  background:rgba(214,69,69,.18)}}
 .chips{{display:flex;flex-wrap:wrap;gap:7px;margin-top:4px}}
 .chip{{font:inherit;font-size:12px;cursor:pointer;border:1px solid var(--line);
   background:var(--surface2);color:var(--ink);padding:4px 10px;border-radius:999px;
@@ -752,7 +969,7 @@ tr.seekrow:hover td{{background:color-mix(in srgb,var(--accent) 12%,transparent)
   when people cross, hide, or leave frame), which is why each card shows a
   snapshot. States are smoothed to remove momentary flicker.</p>
   {overview}
-  {_scene_section(pipe, profile, offset_s)}
+  {_scene_section(pipe, profile, offset_s, start_dt)}
   {view_tabs}
   {time_view}
   <div id="peopleview">

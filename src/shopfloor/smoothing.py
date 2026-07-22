@@ -107,6 +107,65 @@ def ema_boxes(frames: list[int], boxes: list[tuple[float, float, float, float]],
     return out
 
 
+def median_filter_numeric(values: list[float], window: int) -> list[float]:
+    """Median-smooth a numeric series (e.g. per-frame headcount) to tame the
+    frame-to-frame jitter of a detector without lagging real changes much.
+    Odd window; window<=1 is a no-op."""
+    if window <= 1 or len(values) < window:
+        return list(values)
+    import statistics
+    half = window // 2
+    out = list(values)
+    for i in range(len(values)):
+        lo, hi = max(0, i - half), min(len(values), i + half + 1)
+        out[i] = statistics.median(values[lo:hi])
+    return out
+
+
+def consolidate_events(rows: list[list], bridge_gap_s: float,
+                       min_seconds: float) -> list[list]:
+    """Merge fragmented notable events, then drop the ones still too short.
+
+    Events are opened/closed off the raw per-frame state, so a flickering
+    signal emits a burst of tiny spans. Within each ``(track_id, kind)`` we
+    merge spans whose gap is ``<= bridge_gap_s`` into one, then discard any
+    merged span shorter than ``min_seconds``.
+
+    ``rows`` are ``[track_id, kind, start_s, end_s, duration_s]`` (the shape of
+    ``Pipeline.event_rows``). Returns rows in the same shape, start-sorted.
+    Bridging wins over the min-duration cut: many 0.1s blips close together
+    become one real span and survive, which is the whole point.
+    """
+    if not rows:
+        return []
+    from collections import defaultdict
+    by_key: dict[tuple, list[list]] = defaultdict(list)
+    for r in rows:
+        by_key[(r[0], r[1])].append(list(r))
+
+    out: list[list] = []
+    for (tid, kind), group in by_key.items():
+        group.sort(key=lambda r: r[2])
+        cur = group[0][:]
+        for nxt in group[1:]:
+            gap = nxt[2] - cur[3]
+            if gap <= bridge_gap_s:
+                cur[3] = max(cur[3], nxt[3])          # extend end
+            else:
+                out.append(cur)
+                cur = nxt[:]
+        out.append(cur)
+
+    merged = []
+    for r in out:
+        dur = round(r[3] - r[2], 1)
+        if dur + 1e-9 < min_seconds:
+            continue
+        merged.append([r[0], r[1], round(r[2], 1), round(r[3], 1), dur])
+    merged.sort(key=lambda r: (r[2], r[0]))
+    return merged
+
+
 def segments_from_states(frames: list[int], states: list[str], fps: float):
     """Collapse a per-frame state list into contiguous segments.
 

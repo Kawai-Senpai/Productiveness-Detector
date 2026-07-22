@@ -108,14 +108,25 @@ def _crop_snapshots(annotated: Path, best: dict[int, tuple[int, tuple]],
     return snaps
 
 
-def _scene_accessors(run_dir: Path, fps: float, expected: int):
+def _scene_accessors(run_dir: Path, fps: float, expected: int, window: int = 9):
     csv = run_dir / "scene_timeline.csv"
     if not csv.exists():
-        return (lambda: ([], [])), (lambda: None)
+        return (lambda: ([], [])), (lambda: None), (lambda: {})
     sc = pd.read_csv(csv).sort_values("time_s")
     frames = (sc["time_s"] * fps).round().astype(int).tolist()
     scene_states = sc["scene_state"].tolist()
     per = 1.0 / fps
+
+    def headcount_series():
+        if "headcount" not in sc.columns or not len(sc):
+            return {}
+        from .smoothing import median_filter_numeric
+        raw = [int(v) for v in sc["headcount"].tolist()]
+        exp = (int(sc["expected"].iloc[0]) if "expected" in sc.columns
+               else expected)
+        smooth = median_filter_numeric([float(v) for v in raw], window)
+        return {"frames": frames, "raw": raw, "smooth": smooth,
+                "expected": exp, "fps": fps}
 
     def scene_summary():
         total = len(sc)
@@ -133,7 +144,7 @@ def _scene_accessors(run_dir: Path, fps: float, expected: int):
                 "understaffed_s": under * per,
                 "understaffed_segments": segs}
 
-    return (lambda: (frames, scene_states)), scene_summary
+    return (lambda: (frames, scene_states)), scene_summary, headcount_series
 
 
 def rebuild_report(run_dir: str | Path, project_root: str | Path | None = None,
@@ -175,15 +186,29 @@ def rebuild_report(run_dir: str | Path, project_root: str | Path | None = None,
                  if (run_dir / "events.csv").exists()
                  else pd.DataFrame(columns=["track_id", "event", "start_s",
                                             "end_s", "duration_s"]))
+    # Older runs saved fragmented events (a burst of 0.1s blips); consolidate on
+    # load so rebuilt reports match the current pipeline's clean spans.
+    sm = profile.smoothing
+    if len(events_df) and getattr(sm, "enabled", True):
+        from .smoothing import consolidate_events
+        cols = ["track_id", "event", "start_s", "end_s", "duration_s"]
+        rows = events_df[cols].values.tolist()
+        rows = consolidate_events(
+            rows, bridge_gap_s=getattr(sm, "event_bridge_gap_seconds", 1.5),
+            min_seconds=getattr(sm, "event_min_seconds", 0.6))
+        events_df = pd.DataFrame(rows, columns=cols)
 
     expected = getattr(profile.scene, "expected_people", 0)
-    scene_smoothed, scene_summary = _scene_accessors(run_dir, fps, expected)
+    window = getattr(profile.scene, "median_window", 9)
+    scene_smoothed, scene_summary, headcount_series = _scene_accessors(
+        run_dir, fps, expected, window)
 
     pipe = SimpleNamespace(
         smoothed_track_states=lambda: smoothed,
         snapshots=snapshots,
         scene_summary=scene_summary,
         _scene_smoothed=scene_smoothed,
+        scene_headcount_series=headcount_series,
     )
 
     has_video = (run_dir / "annotated.mp4").exists()
