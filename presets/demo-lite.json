@@ -1,0 +1,788 @@
+{
+  "name": "demo-lite",
+  "profile": {
+    "video_path": "C:\\Ranit\\Codes\\Productiveness-Detector\\tests\\input\\kul_ch38_20260717150232_20260717161531.mp4",
+    "video_key": "kul_ch38_20260717150232_20260717161531__71f6e6c8",
+    "fps": 18.000001843341757,
+    "width": 1920,
+    "height": 1080,
+    "zones": [
+      {
+        "x": 13,
+        "y": 109,
+        "w": 769,
+        "h": 865,
+        "name": "work1",
+        "kind": "work",
+        "points": [
+          [
+            638.3,
+            109.2
+          ],
+          [
+            729.0,
+            137.7
+          ],
+          [
+            767.7,
+            191.5
+          ],
+          [
+            774.4,
+            255.3
+          ],
+          [
+            760.9,
+            295.6
+          ],
+          [
+            781.1,
+            337.6
+          ],
+          [
+            782.8,
+            376.3
+          ],
+          [
+            739.1,
+            401.5
+          ],
+          [
+            727.3,
+            483.8
+          ],
+          [
+            727.3,
+            530.8
+          ],
+          [
+            653.4,
+            566.1
+          ],
+          [
+            577.8,
+            572.8
+          ],
+          [
+            492.2,
+            645.0
+          ],
+          [
+            519.1,
+            710.6
+          ],
+          [
+            477.1,
+            744.1
+          ],
+          [
+            362.8,
+            779.4
+          ],
+          [
+            346.0,
+            886.9
+          ],
+          [
+            245.2,
+            960.8
+          ],
+          [
+            127.7,
+            974.3
+          ],
+          [
+            50.4,
+            974.3
+          ],
+          [
+            13.4,
+            839.9
+          ],
+          [
+            18.5,
+            668.6
+          ],
+          [
+            131.0,
+            520.7
+          ],
+          [
+            379.6,
+            389.7
+          ],
+          [
+            414.9,
+            342.7
+          ],
+          [
+            419.9,
+            273.8
+          ],
+          [
+            532.5,
+            184.8
+          ],
+          [
+            593.0,
+            134.4
+          ],
+          [
+            628.2,
+            110.9
+          ]
+        ]
+      },
+      {
+        "x": 881,
+        "y": 159,
+        "w": 725,
+        "h": 673,
+        "name": "work2",
+        "kind": "work",
+        "points": [
+          [
+            927.2,
+            173.0
+          ],
+          [
+            915.5,
+            216.7
+          ],
+          [
+            908.8,
+            278.8
+          ],
+          [
+            915.5,
+            341.0
+          ],
+          [
+            881.9,
+            414.9
+          ],
+          [
+            888.6,
+            456.9
+          ],
+          [
+            986.0,
+            468.7
+          ],
+          [
+            1043.1,
+            512.3
+          ],
+          [
+            1012.9,
+            552.7
+          ],
+          [
+            1016.3,
+            624.9
+          ],
+          [
+            1038.1,
+            719.0
+          ],
+          [
+            1137.2,
+            740.8
+          ],
+          [
+            1172.5,
+            747.5
+          ],
+          [
+            1187.6,
+            824.8
+          ],
+          [
+            1325.4,
+            833.2
+          ],
+          [
+            1343.8,
+            772.7
+          ],
+          [
+            1407.7,
+            776.1
+          ],
+          [
+            1479.9,
+            792.9
+          ],
+          [
+            1565.6,
+            767.7
+          ],
+          [
+            1607.6,
+            692.1
+          ],
+          [
+            1607.6,
+            567.8
+          ],
+          [
+            1476.5,
+            472.0
+          ],
+          [
+            1327.0,
+            393.1
+          ],
+          [
+            1110.3,
+            248.6
+          ],
+          [
+            1076.7,
+            181.4
+          ],
+          [
+            996.1,
+            179.7
+          ],
+          [
+            959.2,
+            159.6
+          ],
+          [
+            918.8,
+            173.0
+          ]
+        ]
+      },
+      {
+        "x": 28,
+        "y": 411,
+        "w": 1520,
+        "h": 655,
+        "name": "walkway1",
+        "kind": "walkway",
+        "points": [
+          [
+            745.8,
+            451.9
+          ],
+          [
+            729.0,
+            552.7
+          ],
+          [
+            601.4,
+            608.1
+          ],
+          [
+            529.1,
+            660.2
+          ],
+          [
+            515.7,
+            737.4
+          ],
+          [
+            378.0,
+            799.6
+          ],
+          [
+            352.8,
+            908.8
+          ],
+          [
+            231.8,
+            981.0
+          ],
+          [
+            82.3,
+            1006.2
+          ],
+          [
+            28.6,
+            1061.6
+          ],
+          [
+            1525.2,
+            1066.7
+          ],
+          [
+            1538.7,
+            967.6
+          ],
+          [
+            1548.8,
+            912.1
+          ],
+          [
+            1513.5,
+            833.2
+          ],
+          [
+            1375.7,
+            799.6
+          ],
+          [
+            1338.8,
+            866.8
+          ],
+          [
+            1201.0,
+            860.1
+          ],
+          [
+            1150.7,
+            764.3
+          ],
+          [
+            1034.8,
+            742.5
+          ],
+          [
+            1007.9,
+            661.8
+          ],
+          [
+            989.4,
+            549.3
+          ],
+          [
+            982.7,
+            510.7
+          ],
+          [
+            954.1,
+            477.1
+          ],
+          [
+            892.0,
+            463.6
+          ],
+          [
+            831.5,
+            460.3
+          ],
+          [
+            816.4,
+            448.5
+          ],
+          [
+            814.7,
+            419.9
+          ],
+          [
+            771.0,
+            411.5
+          ],
+          [
+            740.8,
+            450.2
+          ]
+        ]
+      },
+      {
+        "x": 1726,
+        "y": 463,
+        "w": 186,
+        "h": 188,
+        "name": "neutral1",
+        "kind": "neutral",
+        "points": [
+          [
+            1753.7,
+            463.6
+          ],
+          [
+            1726.8,
+            599.7
+          ],
+          [
+            1767.1,
+            651.8
+          ],
+          [
+            1856.2,
+            650.1
+          ],
+          [
+            1913.3,
+            571.1
+          ],
+          [
+            1889.8,
+            515.7
+          ],
+          [
+            1825.9,
+            478.7
+          ],
+          [
+            1748.7,
+            467.0
+          ]
+        ]
+      },
+      {
+        "x": 755,
+        "y": 114,
+        "w": 171,
+        "h": 92,
+        "name": "walkway2",
+        "kind": "walkway",
+        "points": [
+          [
+            760.9,
+            120.9
+          ],
+          [
+            786.1,
+            206.6
+          ],
+          [
+            908.8,
+            194.9
+          ],
+          [
+            927.2,
+            139.4
+          ],
+          [
+            755.9,
+            114.2
+          ]
+        ]
+      }
+    ],
+    "floor": {
+      "enabled": true,
+      "src_points": [
+        [
+          670.2,
+          203.3
+        ],
+        [
+          1009.6,
+          204.9
+        ],
+        [
+          1802.4,
+          1071.7
+        ],
+        [
+          3.4,
+          1071.7
+        ]
+      ],
+      "dst_points": [
+        [
+          0,
+          18
+        ],
+        [
+          12,
+          18
+        ],
+        [
+          12,
+          0
+        ],
+        [
+          0,
+          0
+        ]
+      ]
+    },
+    "thresholds": {
+      "conf": 0.2,
+      "imgsz": 640,
+      "sub_imgsz": 384,
+      "quality": "fast",
+      "tiled_detection": true,
+      "tile_rows": 2,
+      "tile_cols": 3,
+      "tile_overlap": 0.25,
+      "tile_every": 3,
+      "tile_batch": true,
+      "tracker": "bytetrack.yaml",
+      "track_buffer": 55,
+      "move_threshold": 0.1,
+      "speed_mps": 0.35,
+      "motion_threshold": 0.045,
+      "idle_seconds": 45.0,
+      "offzone_idle_seconds": 60.0,
+      "group_eps_m": 1.2,
+      "group_min_size": 2,
+      "group_confirm_seconds": 5.0,
+      "group_max_height_ratio": 1.6,
+      "traj_window_seconds": 30.0,
+      "traj_min_path_m": 8.0,
+      "traj_max_efficiency": 0.25,
+      "phone_enabled": true,
+      "phone_min_person_height_px": 180,
+      "phone_conf": 0.12,
+      "phone_confirm_seconds": 2.0
+    },
+    "process_range": {
+      "start_frame": 0,
+      "end_frame": 1991
+    },
+    "pose": {
+      "enabled": true,
+      "pose_weights": "yolo26n-pose.pt",
+      "min_person_height_px": 80,
+      "conf": 0.25,
+      "draw_skeleton": true,
+      "rules": [
+        {
+          "name": "phone_call_right",
+          "label": "POSSIBLE_PHONE_CALL",
+          "combine": "AND",
+          "conditions": [
+            {
+              "measure": "wrist_to_ear",
+              "op": "<",
+              "threshold": 0.6,
+              "params": {
+                "side": "right"
+              }
+            }
+          ],
+          "min_seconds": 2.0,
+          "enabled": true,
+          "color": [
+            255,
+            0,
+            255
+          ]
+        },
+        {
+          "name": "phone_call_left",
+          "label": "POSSIBLE_PHONE_CALL",
+          "combine": "AND",
+          "conditions": [
+            {
+              "measure": "wrist_to_ear",
+              "op": "<",
+              "threshold": 0.6,
+              "params": {
+                "side": "left"
+              }
+            }
+          ],
+          "min_seconds": 2.0,
+          "enabled": true,
+          "color": [
+            255,
+            0,
+            255
+          ]
+        },
+        {
+          "name": "looking_at_phone",
+          "label": "POSSIBLE_PHONE_LOOK",
+          "combine": "AND",
+          "conditions": [
+            {
+              "measure": "wrist_to_head",
+              "op": "<",
+              "threshold": 1.0,
+              "params": {
+                "side": "right"
+              }
+            },
+            {
+              "measure": "elbow_angle",
+              "op": "<",
+              "threshold": 100.0,
+              "params": {
+                "side": "right"
+              }
+            }
+          ],
+          "min_seconds": 2.0,
+          "enabled": true,
+          "color": [
+            200,
+            0,
+            255
+          ]
+        },
+        {
+          "name": "crouching",
+          "label": "CROUCHING",
+          "combine": "OR",
+          "conditions": [
+            {
+              "measure": "knee_angle",
+              "op": "<",
+              "threshold": 110.0,
+              "params": {
+                "side": "right"
+              }
+            },
+            {
+              "measure": "knee_angle",
+              "op": "<",
+              "threshold": 110.0,
+              "params": {
+                "side": "left"
+              }
+            }
+          ],
+          "min_seconds": 1.5,
+          "enabled": true,
+          "color": [
+            0,
+            200,
+            200
+          ]
+        },
+        {
+          "name": "arms_raised",
+          "label": "ARMS_RAISED",
+          "combine": "OR",
+          "conditions": [
+            {
+              "measure": "wrist_above_shoulder",
+              "op": "==",
+              "threshold": true,
+              "params": {
+                "side": "right"
+              }
+            },
+            {
+              "measure": "wrist_above_shoulder",
+              "op": "==",
+              "threshold": true,
+              "params": {
+                "side": "left"
+              }
+            }
+          ],
+          "min_seconds": 1.0,
+          "enabled": true,
+          "color": [
+            0,
+            255,
+            255
+          ]
+        },
+        {
+          "name": "bending_over",
+          "label": "BENDING_OVER",
+          "combine": "AND",
+          "conditions": [
+            {
+              "measure": "torso_lean",
+              "op": ">",
+              "threshold": 40.0,
+              "params": {}
+            },
+            {
+              "measure": "knee_angle",
+              "op": ">",
+              "threshold": 120.0,
+              "params": {
+                "side": "right"
+              }
+            }
+          ],
+          "min_seconds": 1.5,
+          "enabled": true,
+          "color": [
+            0,
+            180,
+            120
+          ]
+        },
+        {
+          "name": "squatting",
+          "label": "SQUATTING",
+          "combine": "AND",
+          "conditions": [
+            {
+              "measure": "hip_height_ratio",
+              "op": "<",
+              "threshold": 0.9,
+              "params": {}
+            },
+            {
+              "measure": "knee_angle",
+              "op": "<",
+              "threshold": 100.0,
+              "params": {
+                "side": "right"
+              }
+            }
+          ],
+          "min_seconds": 1.5,
+          "enabled": true,
+          "color": [
+            0,
+            220,
+            160
+          ]
+        }
+      ]
+    },
+    "smoothing": {
+      "enabled": true,
+      "median_window": 5,
+      "min_state_seconds": 1.0,
+      "bridge_gap_seconds": 1.0,
+      "event_bridge_gap_seconds": 1.5,
+      "event_min_seconds": 0.6,
+      "box_alpha": 0.4
+    },
+    "scene": {
+      "enabled": true,
+      "expected_people": 3,
+      "median_window": 9,
+      "min_state_seconds": 3.0
+    },
+    "reconcile": {
+      "enabled": true,
+      "max_gap_seconds": 3.0,
+      "max_jump_px": 120.0,
+      "max_color_dist": 60.0
+    },
+    "priority": [
+      "SQUATTING",
+      "BENDING_OVER",
+      "ARMS_RAISED",
+      "CROUCHING",
+      "GROUP_INTERACTION",
+      "POSSIBLE_PHONE_CALL",
+      "POSSIBLE_PHONE_LOOK",
+      "POSSIBLE_PHONE_INTERACTION",
+      "REPEATED_MOVEMENT",
+      "WAITING",
+      "WORKING",
+      "TRANSIT",
+      "IDLE",
+      "UNKNOWN"
+    ],
+    "classification": {
+      "SQUATTING": "productive",
+      "BENDING_OVER": "productive",
+      "ARMS_RAISED": "productive",
+      "CROUCHING": "productive",
+      "GROUP_INTERACTION": "productive",
+      "POSSIBLE_PHONE_CALL": "unproductive",
+      "POSSIBLE_PHONE_LOOK": "unproductive",
+      "POSSIBLE_PHONE_INTERACTION": "unproductive",
+      "REPEATED_MOVEMENT": "unproductive",
+      "WAITING": "unproductive",
+      "WORKING": "productive",
+      "TRANSIT": "productive",
+      "IDLE": "unproductive",
+      "UNKNOWN": "neutral"
+    },
+    "model_weights": "yolo26n.pt",
+    "phone_model_weights": "yolo26n.pt"
+  },
+  "recent_videos": [
+    "C:\\Ranit\\Codes\\Productiveness-Detector\\tests\\input\\kul_ch38_20260717150232_20260717161531.mp4"
+  ]
+}

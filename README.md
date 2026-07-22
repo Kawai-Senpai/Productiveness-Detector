@@ -84,6 +84,15 @@ The live view overlays zones, scene coverage, temporary IDs, skeletons, and curr
   <img src="docs/screenshots/Screenshot%20%282633%29.png" alt="Live activity analysis showing event-table results beside the annotated preview" width="49%">
 </p>
 
+### Tracking evidence: detector, pose, and association
+
+These close-ups use actual frames from the sample video at the 35-minute mark. The first image shows the detector's full output for the scene; the second follows one continuous ByteTrack ID, with its model-derived bounding boxes, pose keypoints, and foot-point motion across frames.
+
+<p align="center">
+  <img src="docs/generated/35min-all-detections.png" alt="All person detections from four sample-video frames near the 35-minute mark" width="49%">
+  <img src="docs/generated/person-tracking-closeup.png" alt="A continuous ByteTrack identity with detector boxes, pose keypoints, and foot-point motion across four real video frames" width="49%">
+</p>
+
 ### 4. Explore the generated activity report
 
 The self-contained report brings a visual scene timeline, person/track detail, event evidence, charts, and review filters together in one browser-friendly artifact.

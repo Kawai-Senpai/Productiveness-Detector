@@ -856,6 +856,12 @@ class AdminWindow(QWidget):
         if not self.profile:
             QMessageBox.warning(self, "No video", "Open a video first.")
             return
+        if not self.video_path or not Path(self.profile.video_path).is_file():
+            QMessageBox.warning(
+                self, "Video unavailable",
+                "The selected video is no longer available. Open the video "
+                "again before starting analysis.")
+            return
         profile = self._collect_profile()
         # persist current settings back into the loaded preset (if any) so a run
         # never silently loses tweaks

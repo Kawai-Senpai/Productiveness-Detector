@@ -56,7 +56,21 @@ def load_preset(name: str) -> tuple[Profile, list[str]]:
     """Return (Profile, recent_videos) for a named preset. Raises if missing."""
     data = json.loads(preset_path(name).read_text(encoding="utf-8"))
     prof = Profile.from_dict(data.get("profile", {}))
-    return prof, list(data.get("recent_videos", []))
+    recent = list(data.get("recent_videos", []))
+
+    # Presets can be shared between machines, but historically saved absolute
+    # paths.  If a bundled clip has moved with the project, reconnect it by
+    # filename instead of leaving the GUI with a stale, invisible selection.
+    def resolve_video(path: str) -> str:
+        candidate = Path(path)
+        if candidate.is_file():
+            return str(candidate.resolve())
+        bundled = paths.INPUTS_DIR / candidate.name
+        return str(bundled.resolve()) if bundled.is_file() else path
+
+    prof.video_path = resolve_video(prof.video_path)
+    recent = [resolve_video(path) for path in recent]
+    return prof, recent
 
 
 def list_presets() -> list[str]:

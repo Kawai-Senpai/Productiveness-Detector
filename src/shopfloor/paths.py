@@ -24,7 +24,10 @@ MODELS_DIR = ROOT / "models"
 OUTPUT_DIR = ROOT / "output"
 PRESETS_DIR = ROOT / "presets"     # named, global settings bundles
 DATA_DIR = ROOT / "data"           # app storage (app_state.json, sqlite etc.)
-INPUTS_DIR = ROOT / "tests" / "inputs"
+# The repository's bundled sample clips live in ``tests/input``.  Keep this
+# explicit (rather than relying on the process working directory) so the GUI
+# opens in the right place from an installed entry point too.
+INPUTS_DIR = ROOT / "tests" / "input"
 CACHE_DIR = ROOT / ".cache"
 
 _ULTRA_DIR = CACHE_DIR / "ultralytics"
