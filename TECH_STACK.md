@@ -86,3 +86,40 @@ the calibrated floor plane, without needing the number of groups in advance.
 - `shopfloor-admin` starts the desktop application.
 - `shopfloor-run <video>` runs analysis from the command line.
 - `src/shopfloor/pipeline.py` contains the core analysis flow.
+
+The project has these main categories of detections:
+
+1. **Person Detection**
+   - Detects people in each video frame.
+   - Uses YOLO bounding boxes and confidence scores.
+
+2. **Person Tracking**
+   - Assigns temporary IDs such as `T17`.
+   - Tracks the same visible person across multiple frames using ByteTrack.
+
+3. **Zone-Based Activity Detection**
+   - **WORKING** – movement detected inside a work zone.
+   - **WAITING** – a person remains still inside a work zone.
+   - **TRANSIT** – movement through a walkway or between areas.
+   - **IDLE** – sustained stillness outside relevant zones.
+
+4. **Interaction Detection**
+   - **GROUP_INTERACTION** – multiple people are close together and moving slowly.
+
+5. **Movement Pattern Detection**
+   - **REPEATED_MOVEMENT** – repeated or inefficient movement outside expected areas.
+
+6. **Phone-Related Detection**
+   - **POSSIBLE_PHONE_INTERACTION** – detects a possible phone-like object or interaction.
+   - This is experimental and must be verified visually.
+
+7. **Pose Detection**
+   - Detects body keypoints such as shoulders, elbows, hips, knees, and ankles.
+   - Supports configurable pose rules.
+
+8. **Scene-Level Detection**
+   - Counts people in the scene.
+   - Tracks scene coverage and overall activity over time.
+
+9. **Unknown State**
+   - **UNKNOWN** – used when the system cannot confidently classify the person’s activity.
