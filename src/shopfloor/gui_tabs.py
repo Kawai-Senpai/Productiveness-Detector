@@ -10,9 +10,11 @@ PriorityTab: a drag-to-reorder list that defines which label overrides which
 
 from __future__ import annotations
 
+from collections import Counter
+
 import numpy as np
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtGui import QColor, QImage, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
     QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget,
@@ -20,6 +22,7 @@ from PySide6.QtWidgets import (
     QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
+from . import profile
 from .keypoints import KP_NAMES
 from .pose_rules import (MEASURES, OPERATORS, Condition, PoseRule,
                          default_presets)
@@ -41,6 +44,30 @@ def _draw_tag(cv2, img, text, cx, top_y, font_scale, thick, color):
                   color, -1)
     cv2.putText(img, text, (x + pad, y), font, font_scale, (255, 255, 255),
                 thick, cv2.LINE_AA)
+
+
+def _free_slot(cx, top_y, text, font_scale, thick, occupied, cv2):
+    """Find a vertical position near ``top_y`` whose tag box doesn't collide
+    with anything already placed, and record the box in ``occupied``.
+
+    People clustered in depth otherwise stack their tags on the same pixels;
+    walking upward keeps every tag readable. Gives up after a few tries so a
+    dense frame can't push tags off the top of the image."""
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    (tw, th), base = cv2.getTextSize(text, font, font_scale, thick)
+    pad = max(4, int(6 * font_scale))
+    bw, bh = tw + 2 * pad, th + base + 2 * pad
+    step = bh + 3
+    y = top_y
+    for _ in range(8):
+        x0, x1 = cx - bw // 2, cx + bw // 2
+        y0, y1 = y - bh, y
+        if not any(x0 < ox1 and x1 > ox0 and y0 < oy1 and y1 > oy0
+                   for ox0, oy0, ox1, oy1 in occupied):
+            break
+        y -= step
+    occupied.append((cx - bw // 2, y - bh, cx + bw // 2, y))
+    return y
 
 
 # =====================================================================
@@ -186,6 +213,7 @@ class PosesTab(QWidget):
         super().__init__(parent)
         self._get_frame = get_frame_cb   # () -> (frame_bgr | None)
         self._pose_model = None
+        self._pose_weights = "yolo11n-pose.pt"   # overridden from Setup
         self.rules: list[PoseRule] = []
 
         lay = QHBoxLayout(self)
@@ -193,7 +221,10 @@ class PosesTab(QWidget):
 
         # left: rules management
         left = QVBoxLayout()
-        self.chk_note = QLabel("Pose runs on foreground (large) people only.")
+        self.chk_note = QLabel("Pose runs on people taller than the 'pose min "
+                               "height px' set in Setup — lower it to reach "
+                               "people further back.")
+        self.chk_note.setWordWrap(True)
         self.chk_note.setStyleSheet("color:#888;")
         left.addWidget(self.chk_note)
 
@@ -318,11 +349,19 @@ class PosesTab(QWidget):
         self._refresh()
 
     # ---- live tester ----
+    def set_pose_weights(self, weights: str):
+        """Point the tester at the weights chosen in Setup. Drops any loaded
+        model so the next test reloads — otherwise the preview keeps using the
+        old model after the user switches."""
+        if weights and weights != self._pose_weights:
+            self._pose_weights = weights
+            self._pose_model = None
+
     def _ensure_model(self):
         if self._pose_model is None:
             from . import paths
             from ultralytics import YOLO
-            self._pose_model = YOLO(str(paths.model_path("yolo11n-pose.pt")))
+            self._pose_model = YOLO(str(paths.model_path(self._pose_weights)))
 
     def _run_test(self):
         frame = self._get_frame()
@@ -338,7 +377,7 @@ class PosesTab(QWidget):
         from .keypoints import SKELETON, Keypoints
         import cv2
 
-        res = self._pose_model(frame, conf=0.25, imgsz=1280, verbose=False)[0]
+        res = self._pose_model(frame, conf=0.20, imgsz=1280, verbose=False)[0]
         vis = frame.copy()
         fired_summary: list[str] = []
         self._last_poses = []
@@ -348,11 +387,20 @@ class PosesTab(QWidget):
             # Scale label/line sizes to the frame so tags stay readable on big
             # camera frames (a 0.5 label is invisible on a 1080p+ still).
             base = max(vis.shape[0], vis.shape[1])
-            font_scale = max(0.8, base / 900.0)
-            thick = max(2, int(round(base / 500.0)))
+            # Tag size follows each *person's* height, not the frame, so a
+            # distant worker gets a small tag instead of one that swamps the
+            # scene. Clamped so it stays legible at both extremes.
+            frame_scale = base / 1600.0
+            occupied: list[tuple[int, int, int, int]] = []
             for idx, kp in enumerate(kdata):
                 self._last_poses.append(kp.copy())
                 self.cb_person.addItem(f"person {idx}", idx)
+                vis_pts = kp[kp[:, 2] >= 0.3]
+                person_h = (float(vis_pts[:, 1].max() - vis_pts[:, 1].min())
+                            if len(vis_pts) >= 2 else 0.0)
+                # a person ~200px tall is the reference; clamp both ends
+                font_scale = min(1.1, max(0.34, person_h / 260.0))
+                thick = max(1, int(round(2 * font_scale * max(1.0, frame_scale))))
                 for a, b in SKELETON:
                     if kp[a, 2] >= 0.3 and kp[b, 2] >= 0.3:
                         cv2.line(vis, (int(kp[a, 0]), int(kp[a, 1])),
@@ -363,12 +411,13 @@ class PosesTab(QWidget):
                                    thick + 1, (0, 255, 255), -1)
                 # big "person N" tag with a filled background, anchored above the
                 # person's head so it's legible on the reference frame.
-                vis_kp = kp[kp[:, 2] >= 0.3]
-                if len(vis_kp):
-                    cx = int(vis_kp[:, 0].mean())
-                    top = int(vis_kp[:, 1].min())
+                if len(vis_pts):
+                    cx = int(vis_pts[:, 0].mean())
+                    top = int(vis_pts[:, 1].min())
                 else:
                     cx, top = int(kp[:, 0].mean()), int(kp[:, 1].min())
+                top = _free_slot(cx, top, f"person {idx}", font_scale, thick,
+                                 occupied, cv2)
                 _draw_tag(cv2, vis, f"person {idx}", cx, top,
                           font_scale, thick, (0, 200, 255))
 
@@ -378,8 +427,10 @@ class PosesTab(QWidget):
                         if r.enabled and r.matches_now(K)]
                 if hits:
                     fired_summary.append(f"person {idx}: {', '.join(hits)}")
-                    _draw_tag(cv2, vis, ",".join(hits), cx,
-                              top + int(38 * font_scale), font_scale, thick,
+                    tag = ",".join(hits)
+                    hy = _free_slot(cx, top, tag, font_scale, thick,
+                                    occupied, cv2)
+                    _draw_tag(cv2, vis, tag, cx, hy, font_scale, thick,
                               (255, 0, 255))
 
         h, w = vis.shape[:2]
@@ -420,8 +471,27 @@ class PosesTab(QWidget):
 # =====================================================================
 # Priority tab
 # =====================================================================
+#: Row tints for each class, so the productive/unproductive split is readable
+#: at a glance without reading every combo box.
+_CLASS_TINT = {
+    profile.PRODUCTIVE: "#e8f5e9",
+    profile.UNPRODUCTIVE: "#fdeaea",
+    profile.NEUTRAL: "#f2f2f2",
+}
+_CLASS_LABEL = {
+    profile.PRODUCTIVE: "Productive",
+    profile.UNPRODUCTIVE: "Unproductive",
+    profile.NEUTRAL: "Neutral (ignored)",
+}
+
+
 class PriorityTab(QWidget):
-    """Drag-to-reorder list; top overrides everything below it."""
+    """Drag-to-reorder label table; top overrides everything below it, and each
+    row carries the productive / unproductive call that drives the report.
+
+    Priority and classification live in one table on purpose: they are the same
+    set of labels, so a second tab would only create two lists to keep in sync.
+    """
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -429,31 +499,122 @@ class PriorityTab(QWidget):
         lay.addWidget(QLabel(
             "Override priority — drag to reorder. When a track matches several "
             "labels in one frame, the one HIGHER in this list wins."))
-        self.list = QListWidget()
-        self.list.setDragDropMode(QAbstractItemView.InternalMove)
-        self.list.setSelectionMode(QAbstractItemView.SingleSelection)
-        lay.addWidget(self.list, 1)
+        lay.addWidget(QLabel(
+            "Each label also counts as productive or unproductive — this is "
+            "what the report's headline number is built from. 'Neutral' time "
+            "is shown but left out of the ratio."))
+
+        self.table = QTableWidget(0, 2)
+        self.table.setHorizontalHeaderLabels(["label (top = wins)", "counts as"])
+        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.setColumnWidth(0, 300)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        # row-granular internal drag = reorder, same feel as the old list
+        self.table.setDragDropMode(QAbstractItemView.InternalMove)
+        self.table.setDragDropOverwriteMode(False)
+        self.table.setDefaultDropAction(Qt.MoveAction)
+        self.table.model().rowsMoved.connect(self._on_rows_moved)
+        lay.addWidget(self.table, 1)
+
+        self.summary = QLabel("")
+        self.summary.setStyleSheet("font-weight:600;")
+        lay.addWidget(self.summary)
+
         hint = QLabel("Top = wins. Pose labels you add in the Poses tab are "
-                      "merged in automatically when you save.")
+                      "merged in automatically when you save, as Neutral — set "
+                      "them here so they count.")
         hint.setStyleSheet("color:#888;")
         lay.addWidget(hint)
 
-    def set_priority(self, order: list[str]):
-        self.list.clear()
+        # label -> class, authoritative between rebuilds of the table
+        self._classes: dict[str, str] = {}
+
+    # ---- rows ----
+    def _add_row(self, label: str, cls: str):
+        r = self.table.rowCount()
+        self.table.insertRow(r)
+        item = QTableWidgetItem(label)
+        # the label cell is the drag handle; it must not be independently
+        # draggable-into, only moved as part of its row
+        item.setFlags(item.flags() & ~Qt.ItemIsDropEnabled)
+        self.table.setItem(r, 0, item)
+
+        cb = QComboBox()
+        for key in profile.CLASSES:
+            cb.addItem(_CLASS_LABEL[key], key)
+        cb.setCurrentIndex(list(profile.CLASSES).index(cls))
+        cb.currentIndexChanged.connect(
+            lambda _i, lab=label, box=cb: self._on_class_changed(lab, box))
+        self.table.setCellWidget(r, 1, cb)
+        self._tint_row(r, cls)
+
+    def _tint_row(self, row: int, cls: str):
+        item = self.table.item(row, 0)
+        if item is not None:
+            item.setBackground(QColor(_CLASS_TINT.get(cls, "#f2f2f2")))
+            item.setForeground(QColor("#161a1e"))
+
+    def _on_class_changed(self, label: str, box: QComboBox):
+        cls = box.currentData()
+        self._classes[label] = cls
+        for r in range(self.table.rowCount()):
+            it = self.table.item(r, 0)
+            if it is not None and it.text() == label:
+                self._tint_row(r, cls)
+                break
+        self._update_summary()
+
+    def _on_rows_moved(self, *_args):
+        # Qt moves the label cells but drops the cell widgets, so rebuild the
+        # combos from the (preserved) label order and our class map.
+        self.set_all(self.get_priority(), self._classes)
+
+    def _update_summary(self):
+        counts = Counter(self._classes.get(l, profile.NEUTRAL)
+                         for l in self.get_priority())
+        self.summary.setText(
+            f"{counts[profile.PRODUCTIVE]} productive · "
+            f"{counts[profile.UNPRODUCTIVE]} unproductive · "
+            f"{counts[profile.NEUTRAL]} neutral")
+
+    # ---- public API ----
+    def set_all(self, order: list[str], classes: dict[str, str]):
+        """Populate both the order and the per-label classification."""
+        self._classes = {l: classes.get(l, profile.NEUTRAL) for l in order}
+        self.table.blockSignals(True)
+        self.table.setRowCount(0)
         for lab in order:
-            self.list.addItem(QListWidgetItem(lab))
+            self._add_row(lab, self._classes[lab])
+        self.table.blockSignals(False)
+        self._update_summary()
+
+    def set_priority(self, order: list[str]):
+        self.set_all(order, self._classes)
 
     def get_priority(self) -> list[str]:
-        return [self.list.item(i).text() for i in range(self.list.count())]
+        return [self.table.item(i, 0).text()
+                for i in range(self.table.rowCount())
+                if self.table.item(i, 0) is not None]
+
+    def get_classification(self) -> dict[str, str]:
+        return {l: self._classes.get(l, profile.NEUTRAL)
+                for l in self.get_priority()}
 
     def merge_labels(self, labels: list[str]):
-        """Add any pose labels not already present (near the top, above WORKING)."""
-        have = set(self.get_priority())
+        """Add any pose labels not already present (near the top, above
+        WORKING). New labels land as Neutral — an unreviewed pose rule must
+        never silently count as work."""
+        cur = self.get_priority()
+        have = set(cur)
         new = [l for l in labels if l not in have]
         if not new:
             return
-        cur = self.get_priority()
+        classes = dict(self._classes)
+        for l in new:
+            classes.setdefault(l, profile.NEUTRAL)
         # insert new labels just before WORKING if present, else at top
         anchor = cur.index("WORKING") if "WORKING" in cur else 0
-        cur = cur[:anchor] + new + cur[anchor:]
-        self.set_priority(cur)
+        self.set_all(cur[:anchor] + new + cur[anchor:], classes)

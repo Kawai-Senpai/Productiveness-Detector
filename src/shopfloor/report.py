@@ -30,6 +30,7 @@ import cv2
 import numpy as np
 import pandas as pd
 
+from . import profile as profile_mod
 from . import states
 from .smoothing import segments_from_states
 
@@ -38,8 +39,87 @@ _HEX = {s: "#%02x%02x%02x" % (c[2], c[1], c[0]) for s, c in states.COLORS.items(
 _DEFAULT_HEX = "#c800ff"
 
 
+#: Colours for the productive/unproductive split — deliberately distinct from
+#: the per-state palette so the two readings never get confused.
+_CLASS_HEX = {profile_mod.PRODUCTIVE: "#1f9d55",
+              profile_mod.UNPRODUCTIVE: "#d64545",
+              profile_mod.NEUTRAL: "#9aa1ab"}
+_CLASS_TITLE = {profile_mod.PRODUCTIVE: "Productive",
+                profile_mod.UNPRODUCTIVE: "Unproductive",
+                profile_mod.NEUTRAL: "Neutral"}
+
+
 def _hex(state: str) -> str:
     return _HEX.get(state, _DEFAULT_HEX)
+
+
+def _split(counter: Counter, per: float, cmap: dict) -> dict:
+    """Reduce a state histogram to the productive/unproductive split.
+
+    Neutral time is reported but excluded from ``pct`` — the score answers
+    "of the time we could judge, how much was productive?"."""
+    secs = {profile_mod.PRODUCTIVE: 0.0, profile_mod.UNPRODUCTIVE: 0.0,
+            profile_mod.NEUTRAL: 0.0}
+    for state, n in counter.items():
+        secs[cmap.get(state, profile_mod.NEUTRAL)] += n * per
+    judged = secs[profile_mod.PRODUCTIVE] + secs[profile_mod.UNPRODUCTIVE]
+    secs["judged"] = judged
+    secs["pct"] = (100 * secs[profile_mod.PRODUCTIVE] / judged) if judged else None
+    return secs
+
+
+def _donut(secs: dict, size=132, thick=17) -> str:
+    """Productive vs unproductive as a donut, with the % in the middle."""
+    import math
+    total = secs["judged"] + secs[profile_mod.NEUTRAL]
+    if total <= 0:
+        return ""
+    r = (size - thick) / 2.0
+    cx = cy = size / 2.0
+    circ = 2 * math.pi * r
+    parts = [f'<svg class="donut" viewBox="0 0 {size} {size}" width="{size}" '
+             f'height="{size}" role="img">']
+    off = 0.0
+    for key in (profile_mod.PRODUCTIVE, profile_mod.UNPRODUCTIVE, profile_mod.NEUTRAL):
+        v = secs[key]
+        if v <= 0:
+            continue
+        seg = circ * v / total
+        parts.append(
+            f'<circle cx="{cx}" cy="{cy}" r="{r:.2f}" fill="none" '
+            f'stroke="{_CLASS_HEX[key]}" stroke-width="{thick}" '
+            f'stroke-dasharray="{seg:.2f} {circ - seg:.2f}" '
+            f'stroke-dashoffset="{-off:.2f}" '
+            f'transform="rotate(-90 {cx} {cy})">'
+            f'<title>{_CLASS_TITLE[key]} {_fmt_hms(v)}</title></circle>')
+        off += seg
+    txt = f'{secs["pct"]:.0f}%' if secs["pct"] is not None else "—"
+    parts.append(
+        f'<text x="{cx}" y="{cy}" class="dn-v">{txt}</text>'
+        f'<text x="{cx}" y="{cy + 15}" class="dn-k">productive</text></svg>')
+    return "".join(parts)
+
+
+def _split_bar(secs: dict, width=760, height=16) -> str:
+    """A slim productive|unproductive|neutral bar for per-track cards."""
+    total = secs["judged"] + secs[profile_mod.NEUTRAL]
+    if total <= 0:
+        return ""
+    x = 0.0
+    parts = [f'<svg viewBox="0 0 {width} {height}" width="100%" '
+             f'height="{height}" preserveAspectRatio="none" class="bd">']
+    for key in (profile_mod.PRODUCTIVE, profile_mod.UNPRODUCTIVE, profile_mod.NEUTRAL):
+        v = secs[key]
+        if v <= 0:
+            continue
+        w = v / total * width
+        parts.append(
+            f'<rect x="{x:.1f}" y="0" width="{max(0.0, w - 1):.1f}" '
+            f'height="{height}" fill="{_CLASS_HEX[key]}">'
+            f'<title>{_CLASS_TITLE[key]} {_fmt_hms(v)}</title></rect>')
+        x += w
+    parts.append("</svg>")
+    return "".join(parts)
 
 
 def _scene_hex(state: str) -> str:
@@ -90,6 +170,13 @@ def _timeline_svg(frames, sm_states, fps, offset_s, hexfn=_hex,
     return "".join(parts)
 
 
+def _ordered_states(counter: Counter) -> list[str]:
+    """Known states in their canonical order, then any extra labels (pose rules
+    emit labels outside ALL_STATES) so nothing observed is silently dropped."""
+    extra = sorted(s for s in counter if s not in states.ALL_STATES)
+    return [s for s in states.ALL_STATES if s in counter] + extra
+
+
 def _breakdown_svg(counter: Counter, per: float, width=760, height=26) -> str:
     """A single stacked bar of time-in-state."""
     total = sum(counter.values())
@@ -98,7 +185,7 @@ def _breakdown_svg(counter: Counter, per: float, width=760, height=26) -> str:
     x = 0.0
     parts = [f'<svg viewBox="0 0 {width} {height}" width="100%" '
              f'height="{height}" preserveAspectRatio="none" class="bd">']
-    for s in states.ALL_STATES:
+    for s in _ordered_states(counter):
         n = counter.get(s, 0)
         if n == 0:
             continue
@@ -162,12 +249,17 @@ def _scene_section(pipe, profile, offset_s) -> str:
 
 
 def build_report(pipe, profile, out_path: Path, events_df: pd.DataFrame,
-                 video_name: str | None = None) -> Path:
+                 video_name: str | None = None,
+                 stabilized_name: str | None = None) -> Path:
     """Render the HTML report. ``pipe`` is a finished :class:`Pipeline`.
 
-    ``video_name`` is the relative filename of the annotated video written next
-    to the report; when given, the report embeds it and every timeline segment
-    / event becomes a click-to-seek control.
+    ``video_name`` is the relative filename of the annotated (live) video
+    written next to the report; when given, the report embeds it and every
+    timeline segment / event becomes a click-to-seek control.
+
+    ``stabilized_name`` is the smoothed second-pass clip. When present it is the
+    default source (steady boxes, no flicker); the raw clip stays available via
+    a toggle so both are one click apart.
     """
     fps = profile.fps
     per = 1.0 / fps
@@ -187,19 +279,20 @@ def build_report(pipe, profile, out_path: Path, events_df: pd.DataFrame,
     except Exception:
         pass
 
+    # Label -> productive/unproductive/neutral, as set in the Priority tab.
+    cmap = dict(getattr(profile, "classification", None)
+                or profile_mod.default_classification())
+    floor_counter: Counter = Counter()
+
     cards = []
     for tid in order:
         frames, sm = smoothed[tid]
         if not frames:
             continue
         counter = Counter(sm)
-        prod = (counter.get(states.WORKING, 0)
-                + counter.get(states.TRANSIT, 0)) * per
-        review = sum(counter.get(s, 0) for s in (
-            states.WAITING, states.IDLE, states.GROUP_INTERACTION,
-            states.REPEATED_MOVEMENT, states.POSSIBLE_PHONE)) * per
-        scored = prod + review
-        active_pct = (100 * prod / scored) if scored else 0.0
+        secs = _split(counter, per, cmap)
+        active_pct = secs["pct"] if secs["pct"] is not None else 0.0
+        floor_counter.update(counter)
         present_s = len(frames) * per
         first_s, last_s = frames[0] * per, (frames[-1] + 1) * per
 
@@ -210,7 +303,7 @@ def build_report(pipe, profile, out_path: Path, events_df: pd.DataFrame,
         rows = "".join(
             f'<tr><td><i style="background:{_hex(s)}"></i>{html.escape(s)}</td>'
             f'<td>{counter.get(s,0)*per:.1f}s</td></tr>'
-            for s in states.ALL_STATES if counter.get(s, 0))
+            for s in _ordered_states(counter) if counter.get(s, 0))
 
         # events for this track (clickable rows seek the video)
         ev = events_df[events_df["track_id"] == tid] if len(events_df) else events_df
@@ -218,8 +311,12 @@ def build_report(pipe, profile, out_path: Path, events_df: pd.DataFrame,
         if len(ev):
             for _, r in ev.sort_values("start_s").head(30).iterrows():
                 vt = max(0.0, float(r["start_s"]) - offset_s)
-                ev_rows += (f'<tr class="seekrow" data-t="{vt:.2f}">'
-                            f'<td>{html.escape(str(r["event"]))}</td>'
+                lab = str(r["event"])
+                ev_rows += (f'<tr class="seekrow evrow" data-t="{vt:.2f}" '
+                            f'data-label="{html.escape(lab)}" '
+                            f'data-class="{cmap.get(lab, profile_mod.NEUTRAL)}" '
+                            f'data-dur="{float(r["duration_s"]):.2f}">'
+                            f'<td>{html.escape(lab)}</td>'
                             f'<td>{r["start_s"]:.0f}–{r["end_s"]:.0f}s</td>'
                             f'<td>{r["duration_s"]:.1f}s</td></tr>')
         else:
@@ -233,28 +330,47 @@ def build_report(pipe, profile, out_path: Path, events_df: pd.DataFrame,
             wall = f'<span class="muted">wall {a}–{b}</span>'
 
         seek_first = max(0.0, first_s - offset_s)
+        dominant = (profile_mod.PRODUCTIVE
+                    if secs[profile_mod.PRODUCTIVE] >= secs[profile_mod.UNPRODUCTIVE]
+                    else profile_mod.UNPRODUCTIVE)
         cards.append(f"""
-        <section class="card">
+        <section class="card trackcard" data-track="{tid}"
+                 data-class="{dominant}" data-pct="{active_pct:.1f}">
           <div class="hd">
             <div class="thumb">{f'<img src="{thumb}" alt="track {tid}">' if thumb else '<div class="noimg">no snapshot</div>'}</div>
             <div class="meta">
               <h2>Track {tid}</h2>
-              <div class="kpi"><b>{active_pct:.0f}%</b><span>advisory active</span></div>
+              <div class="kpi"><b style="color:{_CLASS_HEX[dominant]}">
+                {active_pct:.0f}%</b><span>productive (advisory)</span></div>
               <div class="sub">present {_fmt_hms(present_s)} &middot;
                 seen {first_s:.0f}s–{last_s:.0f}s {wall}</div>
               <button class="chip" data-t="{seek_first:.2f}">▶ jump to first sighting</button>
             </div>
+          </div>
+          <div class="lbl">Productive vs unproductive</div>
+          {_split_bar(secs)}
+          <div class="split-nums">
+            <span><i style="background:{_CLASS_HEX[profile_mod.PRODUCTIVE]}"></i>
+              productive {_fmt_hms(secs[profile_mod.PRODUCTIVE])}</span>
+            <span><i style="background:{_CLASS_HEX[profile_mod.UNPRODUCTIVE]}"></i>
+              unproductive {_fmt_hms(secs[profile_mod.UNPRODUCTIVE])}</span>
+            <span><i style="background:{_CLASS_HEX[profile_mod.NEUTRAL]}"></i>
+              neutral {_fmt_hms(secs[profile_mod.NEUTRAL])}</span>
           </div>
           <div class="lbl">Time in state (smoothed)</div>
           {_breakdown_svg(counter, per)}
           <div class="lbl">Timeline — click to seek</div>
           {_timeline_svg(frames, sm, fps, offset_s)}
           <div class="cols">
-            <div><div class="lbl">Breakdown</div>
-              <table class="st"><tbody>{rows}</tbody></table></div>
+            <div><div class="lbl">Breakdown — click a header to sort</div>
+              <table class="st sortable"><thead><tr>
+                <th data-sort="text">state</th><th data-sort="num">time</th>
+              </tr></thead><tbody>{rows}</tbody></table></div>
             <div><div class="lbl">Notable events — click a row to seek</div>
-              <table class="ev"><thead><tr><th>event</th><th>when</th>
-                <th>dur</th></tr></thead><tbody>{ev_rows}</tbody></table></div>
+              <table class="ev sortable"><thead><tr>
+                <th data-sort="text">event</th><th data-sort="text">when</th>
+                <th data-sort="num">dur</th></tr></thead>
+                <tbody>{ev_rows}</tbody></table></div>
           </div>
         </section>""")
 
@@ -263,7 +379,14 @@ def build_report(pipe, profile, out_path: Path, events_df: pd.DataFrame,
 
     # ---- top KPI strip (dashboard feel) ----
     total_present_s = sum(len(smoothed[t][1]) for t in order) * per
-    kpis = [("Tracks", str(n_tracks), "distinct visual tracks"),
+    all_frames = [f for t in order for f in smoothed[t][0]]
+    total_span_s = ((max(all_frames) - min(all_frames)) * per) if all_frames else 0.0
+    floor = _split(floor_counter, per, cmap)
+    floor_pct = f"{floor['pct']:.0f}%" if floor["pct"] is not None else "—"
+    kpis = [("Productive", floor_pct, "of judged person-time"),
+            ("Unproductive", _fmt_hms(floor[profile_mod.UNPRODUCTIVE]),
+             "flagged for review"),
+            ("Tracks", str(n_tracks), "distinct visual tracks"),
             ("Observed", _fmt_hms(total_present_s), "total person-time")]
     if getattr(profile, "scene", None) and profile.scene.enabled:
         ss = pipe.scene_summary()
@@ -277,82 +400,213 @@ def build_report(pipe, profile, out_path: Path, events_df: pd.DataFrame,
         for k, v, s in kpis)
     kpi_strip = f'<div class="stats">{kpi_html}</div>'
 
-    # player block (sticky) — only when we have an annotated video to point at
-    if video_name:
+    # ---- floor-wide overview: the binary split, plus the full label detail ----
+    label_rows = "".join(
+        f'<tr><td><i style="background:{_hex(s)}"></i>{html.escape(s)}</td>'
+        f'<td><span class="pill {cmap.get(s, profile_mod.NEUTRAL)}">'
+        f'{_CLASS_TITLE[cmap.get(s, profile_mod.NEUTRAL)]}</span></td>'
+        f'<td>{_fmt_hms(n * per)}</td></tr>'
+        for s, n in sorted(floor_counter.items(), key=lambda kv: -kv[1]) if n)
+    overview = f"""
+    <section class="card" id="overview">
+      <h2>Whole-floor summary</h2>
+      <div class="ov">
+        <div class="ov-donut">
+          {_donut(floor)}
+          {_legend([(_CLASS_TITLE[k], _CLASS_HEX[k]) for k in
+                    (profile_mod.PRODUCTIVE, profile_mod.UNPRODUCTIVE,
+                     profile_mod.NEUTRAL)])}
+        </div>
+        <div class="ov-tbl">
+          <div class="lbl">Every label, and how it counts</div>
+          <table class="st"><thead><tr><th>label</th><th>counts as</th>
+            <th>time</th></tr></thead><tbody>{label_rows}</tbody></table>
+        </div>
+      </div>
+      <div class="lbl">All states by time</div>
+      {_breakdown_svg(floor_counter, per)}
+    </section>"""
+
+    # ---- "by time" view: what everyone was doing at each moment ----------
+    # The per-track cards answer "what did this person do?"; this answers
+    # "at time T, who was productive and doing what?".
+    bucket_s = max(5.0, round(total_span_s / 60.0)) if total_span_s else 5.0
+    buckets: dict[int, Counter] = {}
+    who: dict[int, dict[str, list[str]]] = {}
+    for tid in order:
+        frames, sm = smoothed[tid]
+        for f, st in zip(frames, sm):
+            b = int((f * per) // bucket_s)
+            buckets.setdefault(b, Counter())[st] += 1
+            cls = cmap.get(st, profile_mod.NEUTRAL)
+            who.setdefault(b, {}).setdefault(cls, []).append(f"T{tid} {st}")
+
+    time_rows = ""
+    for b in sorted(buckets):
+        c = buckets[b]
+        s = _split(c, per, cmap)
+        t0 = b * bucket_s
+        vt = max(0.0, t0 - offset_s)
+        pct = f"{s['pct']:.0f}%" if s["pct"] is not None else "—"
+        names = who.get(b, {})
+
+        def _chips(cls):
+            seen, outp = set(), []
+            for n in names.get(cls, []):
+                if n not in seen:
+                    seen.add(n)
+                    outp.append(f'<span class="who {cls}">{html.escape(n)}</span>')
+            return "".join(outp) or '<span class="muted">—</span>'
+
+        time_rows += (
+            f'<tr class="seekrow" data-t="{vt:.2f}" data-pct="{s["pct"] or 0:.1f}">'
+            f'<td>{_fmt_hms(t0)}</td>'
+            f'<td class="num">{pct}</td>'
+            f'<td>{_split_bar(s, width=180, height=12)}</td>'
+            f'<td>{_chips(profile_mod.PRODUCTIVE)}</td>'
+            f'<td>{_chips(profile_mod.UNPRODUCTIVE)}</td></tr>')
+
+    time_view = f"""
+    <section class="card" id="bytime" hidden>
+      <h2>By moment in time</h2>
+      <div class="sub">Each row is a {bucket_s:.0f}s slice — who was productive,
+        who wasn't, and what they were doing. Click a row to seek there.</div>
+      <table class="ev sortable"><thead><tr>
+        <th data-sort="text">time</th><th data-sort="num">productive</th>
+        <th>split</th><th>doing productive work</th>
+        <th>flagged for review</th></tr></thead>
+      <tbody>{time_rows}</tbody></table>
+    </section>"""
+
+    view_tabs = """
+    <div class="views">
+      <button class="vbtn on" data-view="people">By person</button>
+      <button class="vbtn" data-view="time">By time</button>
+    </div>"""
+
+    # ---- filter bar (client-side; keeps the report self-contained) ----
+    label_opts = "".join(
+        f'<option value="{html.escape(s)}">{html.escape(s)}</option>'
+        for s, n in sorted(floor_counter.items(), key=lambda kv: -kv[1]) if n)
+    track_opts = "".join(f'<option value="{t}">Track {t}</option>' for t in order)
+    filter_bar = f"""
+    <section class="card filters" id="filters">
+      <div class="lbl">Filter</div>
+      <div class="frow">
+        <label>Counts as
+          <select id="f-class">
+            <option value="">any</option>
+            <option value="{profile_mod.PRODUCTIVE}">Productive</option>
+            <option value="{profile_mod.UNPRODUCTIVE}">Unproductive</option>
+            <option value="{profile_mod.NEUTRAL}">Neutral</option>
+          </select></label>
+        <label>Label
+          <select id="f-label"><option value="">any</option>{label_opts}</select>
+        </label>
+        <label>Track
+          <select id="f-track"><option value="">all</option>{track_opts}</select>
+        </label>
+        <label>Min duration
+          <input id="f-dur" type="number" min="0" step="1" value="0"> s</label>
+        <button class="chip" id="f-reset">Reset</button>
+      </div>
+      <div class="fhint" id="f-count"></div>
+    </section>"""
+
+    # player block — prefer the stabilized clip, fall back to the raw annotated
+    # one. When both exist, a small toggle switches source in place.
+    default_src = stabilized_name or video_name
+    if default_src:
+        toggle = ""
+        if stabilized_name and video_name:
+            toggle = f"""
+        <div class="srcpick">
+          <button class="srcbtn on" data-src="{html.escape(stabilized_name)}">Stabilized</button>
+          <button class="srcbtn" data-src="{html.escape(video_name)}">Raw</button>
+        </div>"""
         player = f"""
       <div class="player" id="player">
-        <video id="vid" src="{html.escape(video_name)}" controls preload="metadata"></video>
+        <video id="vid" src="{html.escape(default_src)}" controls preload="metadata"></video>
+        {toggle}
         <div class="playhint" id="playhint">Click any timeline segment, event,
           or “jump” button below to seek here.</div>
       </div>"""
         player_note = ""
     else:
         player = ""
-        player_note = ('<p class="note">Run with “Write annotated.mp4” enabled '
-                       'to get an embedded, click-to-seek video here.</p>')
+        player_note = ('<p class="note">Run with video output enabled to get an '
+                       'embedded, click-to-seek clip here.</p>')
 
-    legend = _legend([(s, _hex(s)) for s in states.ALL_STATES])
+    # Legend covers every label actually observed, including pose-rule labels
+    # that live outside states.ALL_STATES.
+    legend = _legend([(s, _hex(s)) for s in _ordered_states(floor_counter)])
 
     doc = f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Activity report — {vid_name}</title>
 <style>
-:root{{--bg:#f4f5f7;--surface:#ffffff;--surface2:#fafbfc;--ink:#161a1e;
-  --muted:#69707a;--line:#e6e8ec;--accent:#3b6ef5;--accent-ink:#fff;
-  --shadow:0 1px 2px rgba(16,24,40,.06),0 8px 24px rgba(16,24,40,.06);}}
-@media (prefers-color-scheme:dark){{:root{{--bg:#0c0e12;--surface:#14171d;
-  --surface2:#0f1217;--ink:#e9ebee;--muted:#9aa1ab;--line:#242832;
-  --accent:#6f9dff;--shadow:0 1px 2px rgba(0,0,0,.4),0 12px 32px rgba(0,0,0,.35);}}}}
+/* Serious light report: pure white field, restrained ink, hairline borders.
+   No drop shadows, no loud accent — structure comes from the grid, generous
+   whitespace and 1px lines. The accent is a muted slate used sparingly. */
+:root{{--bg:#ffffff;--surface:#ffffff;--surface2:#f7f8f9;--ink:#1a1d21;
+  --muted:#6b7280;--line:#e5e7eb;--accent:#1f2937;--accent-ink:#ffffff;
+  --ok:#1f9d55;--bad:#d64545;--radius:8px;}}
 *{{box-sizing:border-box}}
 html{{scroll-behavior:smooth}}
 body{{margin:0;background:var(--bg);color:var(--ink);
   font:14px/1.55 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
   padding:0 20px 64px}}
-.wrap{{max-width:900px;margin:0 auto}}
+.wrap{{max-width:1180px;margin:0 auto}}
 header.top{{position:sticky;top:0;z-index:20;background:var(--bg);
-  padding:20px 0 12px;margin:0 auto}}
-h1{{font-size:22px;margin:0;letter-spacing:-.01em}}
-.subline{{color:var(--muted);font-size:12.5px;margin-top:3px}}
-.player{{position:sticky;top:84px;z-index:15;margin:12px auto 20px;
-  background:var(--surface);border:1px solid var(--line);border-radius:14px;
-  padding:10px;box-shadow:var(--shadow)}}
+  padding:18px 0 12px;margin:0 auto;border-bottom:1px solid var(--line)}}
+h1{{font-size:17px;margin:0;letter-spacing:.01em;font-weight:600}}
+.subline{{color:var(--muted);font-size:12px;margin-top:2px}}
+.player{{margin:12px auto 16px;background:var(--surface);
+  border:1px solid var(--line);border-radius:var(--radius);padding:10px}}
 .player video{{width:100%;max-height:52vh;border-radius:9px;display:block;
   background:#000}}
 .playhint{{color:var(--muted);font-size:12px;padding:8px 4px 2px}}
 .playhint.flash{{color:var(--accent);font-weight:600}}
-.note{{color:var(--muted);font-size:12.5px;margin:10px auto;max-width:900px;
-  border-left:3px solid var(--accent);padding:8px 12px;background:var(--surface);
-  border-radius:0 8px 8px 0}}
-.stats{{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));
-  gap:12px;margin:4px 0 14px}}
-.stat{{background:var(--surface);border:1px solid var(--line);border-radius:12px;
-  padding:14px 16px;box-shadow:var(--shadow)}}
-.stat-v{{font-size:24px;font-weight:700;letter-spacing:-.02em;line-height:1.1}}
-.stat-k{{font-size:12px;font-weight:600;margin-top:3px}}
-.stat-s{{font-size:11.5px;color:var(--muted);margin-top:1px}}
+.srcpick{{display:flex;gap:6px;margin-top:8px}}
+.srcbtn{{font:inherit;font-size:12px;cursor:pointer;padding:4px 12px;
+  border:1px solid var(--line);background:var(--surface);color:var(--muted);
+  border-radius:6px}}
+.srcbtn.on{{background:var(--accent);border-color:var(--accent);
+  color:var(--accent-ink);font-weight:600}}
+.note{{color:var(--muted);font-size:12px;margin:10px auto;padding:10px 12px;
+  background:var(--surface);border:1px solid var(--line);
+  border-radius:var(--radius)}}
+.stats{{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));
+  gap:10px;margin:14px 0}}
+.stat{{background:var(--surface);border:1px solid var(--line);
+  border-radius:var(--radius);padding:13px 15px}}
+.stat-v{{font-size:25px;font-weight:600;letter-spacing:-.02em;line-height:1.15}}
+.stat-k{{font-size:10.5px;font-weight:600;margin-top:4px;
+  text-transform:uppercase;letter-spacing:.07em;color:var(--muted)}}
+.stat-s{{font-size:11.5px;color:var(--muted);margin-top:2px}}
 .legend{{display:flex;flex-wrap:wrap;gap:10px;margin:10px 0;font-size:12px}}
 .legend .lg{{display:inline-flex;align-items:center;gap:5px;color:var(--muted)}}
 .legend i,.st i{{width:11px;height:11px;border-radius:3px;display:inline-block}}
-.card{{margin:0 auto 18px;background:var(--surface);border:1px solid var(--line);
-  border-radius:14px;padding:18px;box-shadow:var(--shadow)}}
-.card.scene{{border-color:color-mix(in srgb,var(--accent) 40%,var(--line))}}
+.card{{margin:0 auto 14px;background:var(--surface);border:1px solid var(--line);
+  border-radius:var(--radius);padding:18px 20px}}
+.card h2{{font-size:14px;font-weight:600;letter-spacing:.01em}}
 .hd{{display:flex;gap:16px;align-items:center;margin-bottom:2px}}
-.tag{{display:inline-block;font-size:10px;font-weight:700;letter-spacing:.08em;
-  color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,transparent);
-  padding:2px 8px;border-radius:999px;margin-bottom:6px}}
-.thumb img{{height:124px;border-radius:10px;display:block}}
-.thumb .noimg{{height:124px;width:84px;display:flex;align-items:center;
-  justify-content:center;background:var(--bg);color:var(--muted);
-  border-radius:10px;font-size:11px;text-align:center}}
-.meta h2{{margin:0;font-size:18px}}
+.tag{{display:inline-block;font-size:9.5px;font-weight:700;letter-spacing:.09em;
+  color:var(--accent);border:1px solid var(--accent);
+  padding:2px 7px;border-radius:4px;margin-bottom:6px}}
+.thumb img{{height:110px;border-radius:8px;display:block}}
+.thumb .noimg{{height:110px;width:78px;display:flex;align-items:center;
+  justify-content:center;background:var(--surface2);color:var(--muted);
+  border-radius:8px;font-size:11px;text-align:center}}
+.meta h2{{margin:0;font-size:15px;font-weight:600}}
 .kpi{{display:flex;align-items:baseline;gap:7px;margin:3px 0}}
-.kpi b{{font-size:28px;color:var(--accent);letter-spacing:-.02em}}
+.kpi b{{font-size:26px;letter-spacing:-.02em;font-weight:600}}
 .kpi span{{color:var(--muted);font-size:12px}}
 .sub{{color:var(--muted);font-size:12px;margin-bottom:8px}}
 .muted{{color:var(--muted)}}
 .lbl{{font-size:11px;text-transform:uppercase;letter-spacing:.05em;
   color:var(--muted);margin:14px 0 5px;font-weight:600}}
-svg.tl,svg.bd{{border-radius:6px;display:block;background:var(--surface2);
+svg.tl,svg.bd{{border-radius:5px;display:block;background:var(--surface2);
   border:1px solid var(--line)}}
 svg.tl .seg{{cursor:pointer;transition:opacity .12s}}
 svg.tl:hover .seg{{opacity:.55}}
@@ -370,6 +624,43 @@ table{{width:100%;border-collapse:collapse;font-size:12.5px}}
 th,td{{text-align:left;padding:4px 6px;border-bottom:1px solid var(--line)}}
 th{{color:var(--muted);font-weight:600}}
 .st td:last-child,.ev td:last-child{{text-align:right;color:var(--muted)}}
+.ov{{display:grid;grid-template-columns:auto 1fr;gap:22px;align-items:start;
+  margin-top:6px}}
+.ov-donut{{display:flex;flex-direction:column;align-items:center;gap:2px}}
+svg.donut .dn-v{{font:700 26px system-ui,sans-serif;fill:var(--ink);
+  text-anchor:middle;dominant-baseline:middle}}
+svg.donut .dn-k{{font:500 10.5px system-ui,sans-serif;fill:var(--muted);
+  text-anchor:middle;dominant-baseline:middle}}
+.split-nums{{display:flex;flex-wrap:wrap;gap:14px;margin-top:6px;font-size:12px;
+  color:var(--muted)}}
+.split-nums i{{width:11px;height:11px;border-radius:3px;display:inline-block;
+  margin-right:5px;vertical-align:-1px}}
+.pill{{font-size:11px;font-weight:600;padding:1px 8px;border-radius:999px;
+  color:#fff;white-space:nowrap}}
+.pill.productive{{background:#1f9d55}}
+.pill.unproductive{{background:#d64545}}
+.pill.neutral{{background:#9aa1ab}}
+.filters .frow{{display:flex;flex-wrap:wrap;gap:14px;align-items:center;
+  font-size:12.5px;color:var(--muted)}}
+.filters select,.filters input{{font:inherit;font-size:12.5px;margin-left:6px;
+  padding:4px 7px;border:1px solid var(--line);border-radius:8px;
+  background:var(--surface2);color:var(--ink)}}
+.filters input{{width:74px}}
+.fhint{{font-size:12px;color:var(--muted);margin-top:8px}}
+.views{{display:flex;gap:6px;margin:14px 0 10px}}
+.vbtn{{font:inherit;font-size:12.5px;cursor:pointer;padding:6px 14px;
+  border:1px solid var(--line);background:var(--surface);color:var(--muted);
+  border-radius:7px}}
+.vbtn.on{{background:var(--accent);border-color:var(--accent);
+  color:var(--accent-ink);font-weight:600}}
+.who{{display:inline-block;font-size:11px;padding:1px 7px;margin:1px 3px 1px 0;
+  border-radius:4px;white-space:nowrap;border:1px solid var(--line);
+  background:var(--surface2)}}
+.who.productive{{border-color:#1f9d55;color:#157a41;background:#f0faf4}}
+.who.unproductive{{border-color:#d64545;color:#b5302f;background:#fdf1f1}}
+td.num{{text-align:right;font-variant-numeric:tabular-nums}}
+table.sortable th[data-sort]:hover{{color:var(--ink)}}
+@media(max-width:640px){{.ov{{grid-template-columns:1fr}}}}
 tr.seekrow{{cursor:pointer}}
 tr.seekrow:hover td{{background:color-mix(in srgb,var(--accent) 12%,transparent)}}
 </style></head><body>
@@ -387,8 +678,14 @@ tr.seekrow:hover td{{background:color-mix(in srgb,var(--accent) 12%,transparent)
   employee verdict.</b> Track IDs are temporary visual tracks (an ID can switch
   when people cross, hide, or leave frame), which is why each card shows a
   snapshot. States are smoothed to remove momentary flicker.</p>
+  {overview}
   {_scene_section(pipe, profile, offset_s)}
+  {view_tabs}
+  {time_view}
+  <div id="peopleview">
+  {filter_bar}
   {''.join(cards)}
+  </div>
 </div>
 <script>
 (function(){{
@@ -401,8 +698,10 @@ tr.seekrow:hover td{{background:color-mix(in srgb,var(--accent) 12%,transparent)
     if(hint){{hint.classList.add('flash');
       hint.textContent='Seeking to '+t.toFixed(1)+'s…';
       setTimeout(function(){{hint.classList.remove('flash');}},900);}}
+    // The player scrolls with the page now, so bring it back into view on
+    // every seek — otherwise clicking a timeline far down does nothing visible.
     var pl=document.getElementById('player');
-    if(pl) pl.scrollIntoView({{behavior:'smooth',block:'nearest'}});
+    if(pl) pl.scrollIntoView({{behavior:'smooth',block:'center'}});
   }}
   document.addEventListener('click',function(e){{
     var el=e.target.closest('[data-t]');
@@ -410,6 +709,88 @@ tr.seekrow:hover td{{background:color-mix(in srgb,var(--accent) 12%,transparent)
     var t=parseFloat(el.getAttribute('data-t'));
     if(!isNaN(t)) seek(t);
   }});
+
+  // ---- source toggle: swap stabilized/raw clip, keep position ----
+  document.querySelectorAll('.srcbtn').forEach(function(b){{
+    b.addEventListener('click',function(){{
+      if(!vid) return;
+      var at=vid.currentTime, playing=!vid.paused;
+      document.querySelectorAll('.srcbtn').forEach(function(o){{
+        o.classList.toggle('on', o===b);
+      }});
+      vid.src=b.getAttribute('data-src');
+      vid.addEventListener('loadedmetadata',function once(){{
+        vid.currentTime=at; if(playing) vid.play();
+        vid.removeEventListener('loadedmetadata',once);
+      }});
+    }});
+  }});
+
+  // ---- filtering: hides event rows, then any track card left with none ----
+  var fc=document.getElementById('f-class'), fl=document.getElementById('f-label'),
+      ft=document.getElementById('f-track'), fd=document.getElementById('f-dur'),
+      fr=document.getElementById('f-reset'), out=document.getElementById('f-count');
+  function apply(){{
+    if(!fc) return;
+    var c=fc.value, l=fl.value, t=ft.value, d=parseFloat(fd.value)||0;
+    var shownEv=0, shownTk=0;
+    document.querySelectorAll('.trackcard').forEach(function(card){{
+      var keep = !t || card.getAttribute('data-track')===t;
+      var rows = card.querySelectorAll('tr.evrow'), any=0;
+      rows.forEach(function(r){{
+        var ok = (!c || r.getAttribute('data-class')===c)
+              && (!l || r.getAttribute('data-label')===l)
+              && (parseFloat(r.getAttribute('data-dur'))||0) >= d;
+        r.style.display = ok ? '' : 'none';
+        if(ok) any++;
+      }});
+      // With an event-level filter active, a card with no surviving events is
+      // noise — hide it so the page shows only what matched.
+      var filtering = c||l||d>0;
+      var show = keep && (!filtering || any>0);
+      card.style.display = show ? '' : 'none';
+      if(show){{ shownTk++; shownEv+=any; }}
+    }});
+    out.textContent = shownTk+' track(s), '+shownEv+' event(s) shown';
+  }}
+  // ---- view switching: per-person cards vs the by-time table ----
+  var peopleView=document.getElementById('peopleview'),
+      timeView=document.getElementById('bytime');
+  document.querySelectorAll('.vbtn').forEach(function(b){{
+    b.addEventListener('click',function(){{
+      document.querySelectorAll('.vbtn').forEach(function(o){{
+        o.classList.toggle('on', o===b);
+      }});
+      var t = b.getAttribute('data-view')==='time';
+      if(timeView) timeView.hidden = !t;
+      if(peopleView) peopleView.hidden = t;
+    }});
+  }});
+
+  // ---- click-to-sort on any table marked .sortable ----
+  document.querySelectorAll('table.sortable th[data-sort]').forEach(function(th){{
+    th.style.cursor='pointer';
+    th.addEventListener('click',function(){{
+      var table=th.closest('table'), body=table.tBodies[0],
+          idx=Array.prototype.indexOf.call(th.parentNode.children, th),
+          numeric=th.getAttribute('data-sort')==='num',
+          asc=!(th.dataset.asc==='1');
+      th.dataset.asc = asc?'1':'0';
+      var rows=Array.prototype.slice.call(body.rows);
+      rows.sort(function(a,b){{
+        var x=a.cells[idx].textContent.trim(), y=b.cells[idx].textContent.trim();
+        if(numeric){{ x=parseFloat(x)||0; y=parseFloat(y)||0; return asc?x-y:y-x; }}
+        return asc ? x.localeCompare(y) : y.localeCompare(x);
+      }});
+      rows.forEach(function(r){{ body.appendChild(r); }});
+    }});
+  }});
+
+  [fc,fl,ft,fd].forEach(function(el){{ if(el) el.addEventListener('input',apply); }});
+  if(fr) fr.addEventListener('click',function(){{
+    fc.value='';fl.value='';ft.value='';fd.value=0;apply();
+  }});
+  apply();
 }})();
 </script>
 </body></html>"""

@@ -31,6 +31,7 @@ MEASURES = {
     "joint_angle": "Angle at joint b of a-b-c (a,b,c)",
     # postural
     "hip_height_ratio": "Hip-above-ankle / torso (low = crouch)",
+    "torso_lean": "Torso angle from vertical, ° (high = bent over)",
     "wrist_above_shoulder": "Wrist is above shoulder (side) [bool]",
 }
 
@@ -54,6 +55,8 @@ def _eval_measure(kp: Keypoints, measure: str, params: dict):
         return kp.joint_angle(int(p["a"]), int(p["b"]), int(p["c"]))
     if measure == "hip_height_ratio":
         return kp.hip_height_ratio()
+    if measure == "torso_lean":
+        return kp.torso_lean()
     if measure == "wrist_above_shoulder":
         return kp.wrist_above_shoulder(p.get("side", "right"))
     return None
@@ -214,6 +217,26 @@ def default_presets() -> list[PoseRule]:
             conditions=[
                 Condition("knee_angle", "<", 110.0, {"side": "right"}),
                 Condition("knee_angle", "<", 110.0, {"side": "left"}),
+            ],
+        ),
+        PoseRule(
+            # Bent at the waist over a machine or part: torso well off vertical
+            # while the legs stay reasonably straight (that last condition is
+            # what keeps this distinct from SQUATTING).
+            name="bending_over", label="BENDING_OVER",
+            combine="AND", min_seconds=1.5, color=[0, 180, 120],
+            conditions=[
+                Condition("torso_lean", ">", 40.0, {}),
+                Condition("knee_angle", ">", 120.0, {"side": "right"}),
+            ],
+        ),
+        PoseRule(
+            # Hips dropped low with the knees folded — working at floor level.
+            name="squatting", label="SQUATTING",
+            combine="AND", min_seconds=1.5, color=[0, 220, 160],
+            conditions=[
+                Condition("hip_height_ratio", "<", 0.9, {}),
+                Condition("knee_angle", "<", 100.0, {"side": "right"}),
             ],
         ),
         PoseRule(

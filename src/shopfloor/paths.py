@@ -14,6 +14,7 @@ Model weights we manage explicitly live in ``models/``.
 from __future__ import annotations
 
 import os
+import shutil
 from pathlib import Path
 
 # Project root = two levels up from this file (src/shopfloor/paths.py).
@@ -66,8 +67,31 @@ def configure_caches() -> None:
 
 
 def model_path(name: str) -> Path:
-    """Absolute path to a weights file inside ``models/``."""
-    return MODELS_DIR / name
+    """Absolute path to a weights file inside ``models/``.
+
+    Downloads the weights there on first use. Ultralytics would otherwise
+    fetch missing weights into the current working directory, scattering
+    .pt files wherever the app happened to be launched from."""
+    dest = MODELS_DIR / name
+    if dest.exists():
+        return dest
+    MODELS_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        from ultralytics.utils.downloads import attempt_download_asset
+        # Downloads to CWD, so run it from models/ and keep the file there.
+        cwd = os.getcwd()
+        try:
+            os.chdir(MODELS_DIR)
+            got = Path(attempt_download_asset(name)).resolve()
+        finally:
+            os.chdir(cwd)
+        if got.exists() and got != dest:
+            shutil.move(str(got), str(dest))
+    except Exception:
+        # Leave it to the caller/ultralytics; a clear load error is better
+        # than masking the real cause here.
+        pass
+    return dest
 
 
 # Configure on import so callers only need `import shopfloor.paths`.

@@ -13,6 +13,7 @@ dependencies = [
     "pandas>=2.1.0",
     "scikit-learn>=1.4.0",
     "PySide6>=6.6.0",
+    "openpyxl>=3.1.0",        # .xlsx export alongside the CSVs
 ]
 
 [project.scripts]

@@ -15,7 +15,7 @@ from pathlib import Path
 
 import cv2
 import pandas as pd
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog,
@@ -37,7 +37,7 @@ def _scrollable(inner: QWidget) -> QScrollArea:
     scroll.setWidget(inner)
     return scroll
 
-from . import paths, preset
+from . import paths, preset, profile
 from .gui_canvas import MODE_FLOOR, MODE_ZONE, FrameCanvas
 from .gui_tabs import PosesTab, PriorityTab
 from .gui_worker import AnalysisWorker
@@ -46,6 +46,11 @@ from .profile import Profile, new_profile
 
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex  # noqa: E402
+
+#: How long the slider must settle before a frame is actually decoded. Long
+#: enough to skip the intermediate frames of a drag, short enough that a
+#: single click still feels instant.
+_SEEK_DEBOUNCE_MS = 90
 
 
 def fmt_hms(seconds: float) -> str:
@@ -132,6 +137,15 @@ class AdminWindow(QWidget):
         self.video_path: str | None = None
         self.total_frames = 0
         self.worker: AnalysisWorker | None = None
+
+        # Debounced seeking: the slider fires continuously while dragging, so
+        # frames are decoded only once the user pauses, through a reused capture.
+        self._pending_frame: int | None = None
+        self._seek_cap: cv2.VideoCapture | None = None
+        self._seek_cap_path: str | None = None
+        self._seek_timer = QTimer(self)
+        self._seek_timer.setSingleShot(True)
+        self._seek_timer.timeout.connect(self._do_seek)
 
         # recent video paths (persisted with the preset)
         self.recent_videos: list[str] = []
@@ -343,6 +357,9 @@ class AdminWindow(QWidget):
         tg = QGroupBox("Tuning")
         form = QFormLayout(tg)
         self.sp_conf = self._dspin(0.01, 0.9, 0.01, 0.20)
+        self.cb_model = QComboBox()
+        for wts, desc in profile.DETECT_MODELS:
+            self.cb_model.addItem(f"{wts} — {desc}", wts)
         # detection quality preset -> drives imgsz + sub-model imgsz
         self.cb_quality = QComboBox()
         self.cb_quality.addItems([
@@ -362,6 +379,12 @@ class AdminWindow(QWidget):
         self.sp_move = self._dspin(0.01, 1.0, 0.01, 0.10)
         self.chk_phone = QCheckBox("Phone detection (experimental)")
         self.chk_phone.setChecked(True)
+        self.chk_tiled = QCheckBox("Tiled detection (finds distant people, "
+                                   "slower)")
+        self.chk_reconcile = QCheckBox("Reconcile fragmented tracks "
+                                       "(merge one person's split IDs)")
+        self.chk_reconcile.setChecked(True)
+        form.addRow("detection model", self.cb_model)
         form.addRow("conf", self.sp_conf)
         form.addRow("detection quality", self.cb_quality)
         form.addRow("imgsz (custom)", self.sp_imgsz)
@@ -371,19 +394,32 @@ class AdminWindow(QWidget):
         form.addRow("motion thresh", self.sp_motion)
         form.addRow("move thresh (px)", self.sp_move)
         form.addRow(self.chk_phone)
+        form.addRow(self.chk_tiled)
+        form.addRow(self.chk_reconcile)
         controls.addWidget(tg)
 
         # pose + smoothing
         pg = QGroupBox("Pose & smoothing")
         pform = QFormLayout(pg)
         self.chk_pose = QCheckBox("Enable pose detection (define rules in Poses tab)")
-        self.sp_pose_minh = self._spin(60, 800, 10, 160)
+        self.cb_pose_model = QComboBox()
+        for wts, desc in profile.POSE_MODELS:
+            self.cb_pose_model.addItem(f"{wts} — {desc}", wts)
+        # poses_tab is built after this tab, so guard the early signals that
+        # fire while the Setup tab is still being constructed.
+        self.cb_pose_model.currentIndexChanged.connect(self._pose_model_changed)
+        self.sp_pose_minh = self._spin(20, 800, 10, 80)
         self.chk_skeleton = QCheckBox("Draw skeletons on video"); self.chk_skeleton.setChecked(True)
         self.chk_smooth = QCheckBox("Smooth states (remove flicker)"); self.chk_smooth.setChecked(True)
         self.sp_smooth_win = self._spin(1, 31, 2, 5)
         self.sp_smooth_min = self._dspin(0.0, 30.0, 0.5, 1.0)
         pform.addRow(self.chk_pose)
+        pform.addRow("pose model", self.cb_pose_model)
         pform.addRow("pose min height px", self.sp_pose_minh)
+        _minh_hint = QLabel("Lower = analyses people further back "
+                            "(80 ≈ mid-floor, 160 ≈ near camera only).")
+        _minh_hint.setStyleSheet("color:#888;")
+        pform.addRow("", _minh_hint)
         pform.addRow(self.chk_skeleton)
         pform.addRow(self.chk_smooth)
         pform.addRow("smooth window (frames)", self.sp_smooth_win)
@@ -671,6 +707,23 @@ class AdminWindow(QWidget):
         self.seek_frame(0)
 
 
+    def _pose_model_changed(self, _idx=None):
+        """Keep the Poses-tab live tester on the weights chosen here."""
+        tab = getattr(self, "poses_tab", None)
+        if tab is not None:
+            tab.set_pose_weights(self.cb_pose_model.currentData())
+
+    @staticmethod
+    def _select_weights(combo, weights: str):
+        """Select ``weights`` in a model combo, adding it if the profile names
+        something outside our list (hand-edited preset / custom weights) so the
+        choice survives a load-save round trip."""
+        i = combo.findData(weights)
+        if i < 0 and weights:
+            combo.addItem(f"{weights} — custom", weights)
+            i = combo.count() - 1
+        combo.setCurrentIndex(max(0, i))
+
     def _apply_profile_to_ui(self):
         p = self.profile
         self.canvas.set_zones(p.zones)
@@ -687,8 +740,12 @@ class AdminWindow(QWidget):
         self.sp_motion.setValue(t.motion_threshold)
         self.sp_move.setValue(t.move_threshold)
         self.chk_phone.setChecked(t.phone_enabled)
+        self.chk_tiled.setChecked(t.tiled_detection)
+        self.chk_reconcile.setChecked(p.reconcile.enabled)
+        self._select_weights(self.cb_model, p.model_weights)
         # pose + smoothing
         self.chk_pose.setChecked(p.pose.enabled)
+        self._select_weights(self.cb_pose_model, p.pose.pose_weights)
         self.sp_pose_minh.setValue(p.pose.min_person_height_px)
         self.chk_skeleton.setChecked(p.pose.draw_skeleton)
         self.chk_smooth.setChecked(p.smoothing.enabled)
@@ -701,22 +758,40 @@ class AdminWindow(QWidget):
         self.sp_scene_min.setValue(p.scene.min_state_seconds)
         # tabs
         self.poses_tab.set_rules([PoseRule.from_dict(r) for r in p.pose.rules])
-        self.priority_tab.set_priority(p.priority)
+        self.priority_tab.set_all(p.priority, p.classification)
         if p.process_range.start_frame:
             self.range_start.setValue(p.process_range.start_frame)
         if p.process_range.end_frame >= 0:
             self.range_end.setValue(p.process_range.end_frame)
 
     def seek_frame(self, idx):
+        """Queue a seek. Dragging the slider fires this continuously, so the
+        actual decode is debounced — only the frame the user settles on gets
+        read, which keeps the drag smooth instead of decoding every tick."""
         if not self.video_path:
             return
-        cap = cv2.VideoCapture(self.video_path)
-        cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
-        ok, frame = cap.read()
-        cap.release()
+        self._pending_frame = idx
+        # Update the label immediately: it's free, and the drag should feel
+        # responsive even while the image is still catching up.
+        self.lbl_frame.setText(f"frame {idx}   •   {self._frame_time_str(idx)}")
+        self._seek_timer.start(_SEEK_DEBOUNCE_MS)
+
+    def _do_seek(self):
+        """Decode the pending frame, reusing one VideoCapture across seeks —
+        reopening the file per seek was the bulk of the old cost."""
+        idx = self._pending_frame
+        if idx is None or not self.video_path:
+            return
+        self._pending_frame = None
+        if self._seek_cap is None or self._seek_cap_path != self.video_path:
+            if self._seek_cap is not None:
+                self._seek_cap.release()
+            self._seek_cap = cv2.VideoCapture(self.video_path)
+            self._seek_cap_path = self.video_path
+        self._seek_cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
+        ok, frame = self._seek_cap.read()
         if ok:
             self.canvas.set_frame(frame)
-            self.lbl_frame.setText(f"frame {idx}   •   {self._frame_time_str(idx)}")
 
     def _range_changed(self):
         s, e = self.range_start.value(), self.range_end.value()
@@ -745,8 +820,15 @@ class AdminWindow(QWidget):
         t.motion_threshold = self.sp_motion.value()
         t.move_threshold = self.sp_move.value()
         t.phone_enabled = self.chk_phone.isChecked()
+        t.tiled_detection = self.chk_tiled.isChecked()
+        p.reconcile.enabled = self.chk_reconcile.isChecked()
+        # Keep the phone detector on the same weights as the person detector —
+        # the pipeline then reuses the one loaded model instead of a second.
+        p.model_weights = self.cb_model.currentData()
+        p.phone_model_weights = p.model_weights
         # pose settings + rules
         p.pose.enabled = self.chk_pose.isChecked()
+        p.pose.pose_weights = self.cb_pose_model.currentData()
         p.pose.min_person_height_px = self.sp_pose_minh.value()
         p.pose.draw_skeleton = self.chk_skeleton.isChecked()
         p.pose.rules = [r.to_dict() for r in self.poses_tab.rules]
@@ -762,6 +844,7 @@ class AdminWindow(QWidget):
         # priority: merge any pose labels, then read the ordered list
         self.priority_tab.merge_labels([r.label for r in self.poses_tab.rules])
         p.priority = self.priority_tab.get_priority()
+        p.classification = self.priority_tab.get_classification()
         p.process_range.start_frame = self.range_start.value()
         p.process_range.end_frame = self.range_end.value()
         return p
@@ -861,6 +944,13 @@ class AdminWindow(QWidget):
         self.btn_run.setEnabled(True); self.btn_stop.setEnabled(False)
         QMessageBox.critical(self, "Analysis failed", err)
         self.lbl_out.setText("Failed — see dialog.")
+
+    def closeEvent(self, event):
+        """Release the reused seek capture so the file isn't left open."""
+        if self._seek_cap is not None:
+            self._seek_cap.release()
+            self._seek_cap = None
+        super().closeEvent(event)
 
 
 def main():

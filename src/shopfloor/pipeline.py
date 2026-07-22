@@ -16,7 +16,7 @@ verdict.
 from __future__ import annotations
 
 import time
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -63,6 +63,8 @@ class Pipeline:
         self._model = None
         self._phone_model = None
         self._pose_model = None
+        self._byte_tracker = None   # only used by the tiled-detection path
+        self._reconciled: dict[int, int] | None = None
         # pose rule engine (hydrate dicts -> PoseRule)
         self._pose_engine = None
         if profile.pose.enabled and profile.pose.rules:
@@ -81,6 +83,16 @@ class Pipeline:
         # per-frame raw records for smoothing + reporting:
         # track_id -> list[(frame_index, state)]
         self.raw_track_states: dict[int, list[tuple[int, str]]] = defaultdict(list)
+        # frame -> (foot_x, foot_y, box_h), used to stitch fragmented IDs back
+        # together in the reconciliation pass after the run.
+        self.track_points: dict[int, list[tuple[int, float, float, float]]] = \
+            defaultdict(list)
+        # tid -> mean BGR of the torso, a cheap appearance signature
+        self.track_colors: dict[int, list[np.ndarray]] = defaultdict(list)
+        # tid -> [(frame_index, x1, y1, x2, y2)], kept so a second pass can
+        # re-draw EMA-smoothed boxes with smoothed states (the stabilized clip).
+        self.track_boxes: dict[int, list[tuple[int, float, float, float, float]]] = \
+            defaultdict(list)
         # best (largest) crop per track for report thumbnails:
         # track_id -> (area, BGR crop)
         self.snapshots: dict[int, tuple[int, np.ndarray]] = {}
@@ -105,16 +117,125 @@ class Pipeline:
         if self.p.pose.enabled:
             self._pose_model = YOLO(str(paths.model_path(self.p.pose.pose_weights)))
 
+    @staticmethod
+    def _should_tile(frame_index: int, start: int, tile_every: int) -> bool:
+        """Whether this frame gets a full tiled pass (vs a cheap whole-frame
+        pass). Tiles the first frame of the range and every ``tile_every`` after.
+        ``tile_every`` <= 1 tiles every frame (the old behaviour)."""
+        return (frame_index - start) % max(1, tile_every) == 0
+
+    def _detect_tiled(self, frame) -> np.ndarray:
+        """Detect people on overlapping tiles and merge with NMS.
+
+        A person 90px tall is ~5% of a 1080p frame; run on a 1/3-width tile they
+        occupy ~15%, which is squarely where the detector performs. Measured on
+        a real shop-floor frame this finds people a whole-frame pass misses.
+
+        Returns an (N, 5) array of x1, y1, x2, y2, conf in full-frame coords.
+        """
+        h, w = frame.shape[:2]
+        rows, cols = self.t.tile_rows, self.t.tile_cols
+        ov = self.t.tile_overlap
+        th, tw = h // rows, w // cols
+        oy, ox = int(th * ov), int(tw * ov)
+        conf = self.t.conf
+
+        dets: list[list[float]] = []
+        for i in range(rows):
+            for j in range(cols):
+                y0, y1 = max(0, i * th - oy), min(h, (i + 1) * th + oy)
+                x0, x1 = max(0, j * tw - ox), min(w, (j + 1) * tw + ox)
+                crop = frame[y0:y1, x0:x1]
+                if crop.size == 0:
+                    continue
+                r = self._model(crop, conf=conf,
+                                imgsz=self.t.effective_sub_imgsz(),
+                                classes=[PERSON_CLASS], verbose=False)[0]
+                if r.boxes is None or not len(r.boxes):
+                    continue
+                for (a, b, c, d), cf in zip(r.boxes.xyxy.cpu().numpy(),
+                                            r.boxes.conf.cpu().numpy()):
+                    dets.append([a + x0, b + y0, c + x0, d + y0, float(cf)])
+
+        if not dets:
+            return np.empty((0, 5), dtype=np.float32)
+        arr = np.array(dets, dtype=np.float32)
+        # Tiles overlap on purpose, so the same person appears several times;
+        # NMS keeps one box per person.
+        keep = cv2.dnn.NMSBoxes(
+            [[float(b[0]), float(b[1]), float(b[2] - b[0]), float(b[3] - b[1])]
+             for b in arr],
+            [float(b[4]) for b in arr], conf, 0.5)
+        if keep is None or len(keep) == 0:
+            return np.empty((0, 5), dtype=np.float32)
+        return arr[np.array(keep).flatten()]
+
+    def _detect_whole(self, frame) -> np.ndarray:
+        """Single whole-frame detection as an (N, 5) x1,y1,x2,y2,conf array.
+
+        Used on the frames between tiled passes so the cheap frames feed the
+        same tracker without a full tiling cost.
+        """
+        r = self._model(frame, conf=self.t.conf, imgsz=self.t.effective_imgsz(),
+                        classes=[PERSON_CLASS], verbose=False)[0]
+        if r.boxes is None or not len(r.boxes):
+            return np.empty((0, 5), dtype=np.float32)
+        xyxy = r.boxes.xyxy.cpu().numpy()
+        cf = r.boxes.conf.cpu().numpy().reshape(-1, 1)
+        return np.hstack([xyxy, cf]).astype(np.float32)
+
+    def _track_tiled(self, frame, tiled: bool = True):
+        """Feed detections to our own ByteTracker instance (``model.track``
+        would re-detect whole-frame and throw the boxes away).
+
+        ``tiled`` picks the detector: full tiling (finds distant people, costly)
+        or a single whole-frame pass (cheap). Both go through the same tracker,
+        so IDs stay consistent across a tile-every-N schedule.
+
+        Returns (coords Nx4, ids list) matching the whole-frame path.
+        """
+        import torch
+        from ultralytics.engine.results import Boxes
+        from ultralytics.trackers.byte_tracker import BYTETracker
+        from ultralytics.utils import YAML, IterableSimpleNamespace
+
+        if self._byte_tracker is None:
+            cfg = IterableSimpleNamespace(**YAML.load(self._tracker_cfg()))
+            self._byte_tracker = BYTETracker(cfg)
+
+        det = self._detect_tiled(frame) if tiled else self._detect_whole(frame)
+        if not len(det):
+            return np.empty((0, 4)), []
+
+        # BYTETracker indexes the results object with boolean masks, so it needs
+        # a real Boxes (a plain namespace is not subscriptable). Boxes wants
+        # rows of x1, y1, x2, y2, conf, cls.
+        data = torch.as_tensor(
+            np.hstack([det[:, :4], det[:, 4:5], np.zeros((len(det), 1), np.float32)]),
+            dtype=torch.float32)
+        boxes = Boxes(data, frame.shape[:2])
+
+        out = self._byte_tracker.update(boxes, frame)
+        if out is None or not len(out):
+            return np.empty((0, 4)), []
+        out = np.asarray(out)
+        # rows are x1, y1, x2, y2, track_id, conf, cls, idx
+        return out[:, :4], [int(t) for t in out[:, 4]]
+
     def _tracker_cfg(self) -> str:
         """Materialise a ByteTrack YAML with our track_buffer into .cache."""
         cfg = (paths.CACHE_DIR / "trackers")
         cfg.mkdir(parents=True, exist_ok=True)
         path = cfg / "bytetrack_custom.yaml"
         path.write_text(
+            # These gate track *creation* independently of our detection conf.
+            # At 0.25 a distant worker detected at ~0.20 was found every frame
+            # but never became a track, so the back of the room stayed empty.
+            # Derive them from conf so lowering conf actually has an effect.
             "tracker_type: bytetrack\n"
-            "track_high_thresh: 0.25\n"
-            "track_low_thresh: 0.10\n"
-            "new_track_thresh: 0.25\n"
+            f"track_high_thresh: {max(0.10, self.t.conf):.2f}\n"
+            f"track_low_thresh: {max(0.05, self.t.conf * 0.5):.2f}\n"
+            f"new_track_thresh: {max(0.10, self.t.conf):.2f}\n"
             f"track_buffer: {self.t.track_buffer}\n"
             "match_thresh: 0.8\n"
             "fuse_score: true\n"
@@ -201,23 +322,32 @@ class Pipeline:
                      else cv2.absdiff(gray, prev_gray))
             prev_gray = gray
 
-            result = self._model.track(
-                frame,
-                persist=True,
-                tracker=tracker_cfg,
-                classes=[PERSON_CLASS],
-                conf=self.t.conf,
-                imgsz=self.t.effective_imgsz(),
-                verbose=False,
-            )[0]
+            if self.t.tiled_detection:
+                # Tile only every Nth frame; cheap whole-frame pass in between.
+                # Both feed the same tracker, so IDs survive the gap.
+                do_tile = self._should_tile(frame_index, start, self.t.tile_every)
+                coords, ids = self._track_tiled(frame, tiled=do_tile)
+            else:
+                result = self._model.track(
+                    frame,
+                    persist=True,
+                    tracker=tracker_cfg,
+                    classes=[PERSON_CLASS],
+                    conf=self.t.conf,
+                    imgsz=self.t.effective_imgsz(),
+                    verbose=False,
+                )[0]
+                boxes = result.boxes
+                if boxes is not None and boxes.id is not None:
+                    coords = boxes.xyxy.cpu().numpy()
+                    ids = boxes.id.int().cpu().tolist()
+                else:
+                    coords, ids = np.empty((0, 4)), []
 
             frame_tracks: dict = {}
             floor_pts: list[tuple[int, tuple[float, float]]] = []
 
-            boxes = result.boxes
-            if boxes is not None and boxes.id is not None:
-                coords = boxes.xyxy.cpu().numpy()
-                ids = boxes.id.int().cpu().tolist()
+            if len(ids):
 
                 # Neutral zones are "ignore regions": people whose foot point
                 # falls inside one are dropped from classification, grouping,
@@ -331,6 +461,20 @@ class Pipeline:
 
                     self.state_totals[tid][state] += 1.0 / fps
                     self.raw_track_states[tid].append((frame_index, state))
+                    # Position + appearance for the reconciliation pass.
+                    self.track_points[tid].append(
+                        (frame_index, fx, fy, float(y2 - y1)))
+                    self.track_boxes[tid].append(
+                        (frame_index, x1, y1, x2, y2))
+                    if len(self.track_colors[tid]) < 30:
+                        ty0 = int(y1 + 0.20 * (y2 - y1))
+                        ty1 = int(y1 + 0.55 * (y2 - y1))
+                        tx0, tx1 = int(x1), int(x2)
+                        torso = frame[max(0, ty0):max(1, ty1),
+                                      max(0, tx0):max(1, tx1)]
+                        if torso.size:
+                            self.track_colors[tid].append(
+                                torso.reshape(-1, 3).mean(axis=0))
                     for evt in (states.GROUP_INTERACTION, states.REPEATED_MOVEMENT,
                                 states.POSSIBLE_PHONE):
                         self._mark_event(tid, evt, state == evt, ts)
@@ -401,12 +545,19 @@ class Pipeline:
                 return states.TRANSIT
             if idle_dur >= self.t.offzone_idle_seconds:
                 return states.IDLE
-            return states.UNKNOWN
+            # Standing in a corridor but not yet past the idle timer. UNKNOWN
+            # dropped this out of the score entirely, so a person parked on the
+            # edge of a zone showed no label at all — WAITING keeps them counted.
+            return states.WAITING
         if moving_fast:
             return states.REPEATED_MOVEMENT if repeated else states.TRANSIT
         if idle_dur >= self.t.offzone_idle_seconds:
             return states.IDLE
-        return states.UNKNOWN
+        # Standing outside every work area and not walking anywhere. This used
+        # to be UNKNOWN, which the report excludes from the score entirely —
+        # so someone loitering off-zone silently cost nothing. WAITING keeps
+        # them visible and counted.
+        return states.WAITING
 
     # ---- pose pass ---------------------------------------------------
     def _pose_pass(self, frame, ids, coords, ts) -> dict:
@@ -463,12 +614,22 @@ class Pipeline:
             for tid in ids:
                 tracks[tid].group_since = None
             return set()
+        # DBSCAN counts the point itself in min_samples, so a group of N needs
+        # min_samples=N (not N-1) — using group_min_size directly made whole
+        # clusters come back as noise and only some members get flagged.
         labels = DBSCAN(eps=self.t.group_eps_m,
                         min_samples=self.t.group_min_size).fit_predict(pts)
+        # Keep every member of a cluster, including points DBSCAN calls
+        # "border" rather than "core": standing in a huddle is what matters,
+        # not whether you happen to be at its centre.
+        sizes = Counter(l for l in labels if l != -1)
+        big = {l for l, n in sizes.items() if n >= self.t.group_min_size}
         confirmed: set[int] = set()
         for tid, lab in zip(ids, labels):
             st = tracks[tid]
-            if lab == -1 or st.speed_px >= self.t.move_threshold:
+            # Only a genuinely walking person leaves the group; small shuffles
+            # while talking used to reset the whole confirmation timer.
+            if lab not in big or st.speed_px >= self.t.move_threshold * 2.0:
                 st.group_since = None
                 continue
             if st.group_since is None:
@@ -625,7 +786,11 @@ class Pipeline:
                                      "speed", "motion"])
 
     def events_df(self) -> pd.DataFrame:
-        return pd.DataFrame(self.event_rows,
+        # Re-key onto reconciled ids so events line up with the track cards.
+        # event_rows are [track_id, kind, start, end, dur]; track_id is index 0.
+        mapping = self.reconcile_tracks()
+        rows = [[mapping.get(r[0], r[0])] + list(r[1:]) for r in self.event_rows]
+        return pd.DataFrame(rows,
                             columns=["track_id", "event", "start_s", "end_s",
                                      "duration_s"])
 
@@ -646,6 +811,74 @@ class Pipeline:
             rows.append(row)
         return pd.DataFrame(rows)
 
+    def reconcile_tracks(self) -> dict[int, int]:
+        """Stitch fragmented track IDs back onto one person.
+
+        ByteTrack drops an ID when someone is occluded or briefly missed, then
+        assigns a fresh one — the report then shows the same person as several
+        one-second "tracks". This pass links fragment B onto fragment A when B
+        starts shortly after A ends, near where A left off, at a similar scale
+        and torso colour.
+
+        Returns a mapping ``{old_id: canonical_id}`` (identity for unmerged
+        tracks). Deliberately conservative: a wrong merge fuses two people's
+        time together, which is worse than leaving a fragment separate.
+        """
+        if self._reconciled is not None:
+            return self._reconciled
+        r = self.p.reconcile
+        ids = [t for t in self.track_points if self.track_points[t]]
+        if not r.enabled or len(ids) < 2:
+            self._reconciled = {t: t for t in self.track_points}
+            return self._reconciled
+
+        span = {t: (self.track_points[t][0], self.track_points[t][-1])
+                for t in ids}
+        colors = {t: (np.mean(self.track_colors[t], axis=0)
+                      if self.track_colors[t] else None) for t in ids}
+        # oldest-first so a chain A->B->C collapses onto A
+        ids.sort(key=lambda t: span[t][0][0])
+
+        parent = {t: t for t in ids}
+
+        def root(t):
+            while parent[t] != t:
+                parent[t] = parent[parent[t]]
+                t = parent[t]
+            return t
+
+        max_gap_f = r.max_gap_seconds * self.p.fps
+        for bi, b in enumerate(ids):
+            b_start = span[b][0]
+            best, best_cost = None, None
+            for a in ids[:bi]:
+                a_end = span[root(a)][1] if root(a) in span else span[a][1]
+                gap = b_start[0] - a_end[0]
+                if gap <= 0 or gap > max_gap_f:
+                    continue                      # must not overlap in time
+                dist = float(np.hypot(b_start[1] - a_end[1],
+                                      b_start[2] - a_end[2]))
+                # allow more drift the longer the gap, scaled by person size
+                budget = r.max_jump_px * (1 + gap / max(1.0, max_gap_f))
+                scale = max(a_end[3], b_start[3], 1.0)
+                if dist > budget * (scale / 200.0):
+                    continue
+                if abs(a_end[3] - b_start[3]) > 0.5 * scale:
+                    continue                      # very different apparent size
+                ca, cb = colors.get(root(a)), colors.get(b)
+                cdist = (float(np.linalg.norm(ca - cb))
+                         if ca is not None and cb is not None else 0.0)
+                if cdist > r.max_color_dist:
+                    continue
+                cost = dist + cdist * 2.0
+                if best_cost is None or cost < best_cost:
+                    best, best_cost = root(a), cost
+            if best is not None and best != b:
+                parent[b] = best
+
+        self._reconciled = {t: root(t) for t in ids}
+        return self._reconciled
+
     # ---- smoothed views (for report + re-annotation) -----------------
     def smoothed_track_states(self) -> dict[int, tuple[list[int], list[str]]]:
         """Apply temporal smoothing to each track's raw per-frame states."""
@@ -656,12 +889,92 @@ class Pipeline:
             min_state_seconds=self.p.smoothing.min_state_seconds,
             bridge_gap_seconds=self.p.smoothing.bridge_gap_seconds,
         )
-        out: dict[int, tuple[list[int], list[str]]] = {}
+        # Merge fragmented IDs first so one person is one track everywhere.
+        mapping = self.reconcile_tracks()
+        merged: dict[int, list[tuple[int, str]]] = defaultdict(list)
         for tid, seq in self.raw_track_states.items():
+            merged[mapping.get(tid, tid)].extend(seq)
+
+        out: dict[int, tuple[list[int], list[str]]] = {}
+        for tid, seq in merged.items():
+            seq = sorted(seq, key=lambda fs: fs[0])
             frames = [f for f, _ in seq]
             raw = [s for _, s in seq]
             out[tid] = (frames, smooth_track(frames, raw, self.p.fps, cfg))
         return out
+
+    def _stable_frame_index(self) -> dict[int, dict[int, tuple]]:
+        """Build {frame_index: {canonical_tid: (box, state)}} for the second
+        pass: reconciled IDs, temporally smoothed states, EMA-smoothed boxes.
+
+        Merges each canonical track's fragments in frame order so the box EMA
+        and the smoothed states line up, then pivots to per-frame for drawing.
+        """
+        from .smoothing import ema_boxes
+
+        mapping = self.reconcile_tracks()
+        # smoothed states are already keyed by canonical id and frame-sorted
+        state_at = {tid: dict(zip(frames, sm))
+                    for tid, (frames, sm) in self.smoothed_track_states().items()}
+
+        # gather boxes per canonical id, frame-sorted
+        merged_boxes: dict[int, list[tuple]] = defaultdict(list)
+        for tid, seq in self.track_boxes.items():
+            merged_boxes[mapping.get(tid, tid)].extend(seq)
+
+        per_frame: dict[int, dict[int, tuple]] = defaultdict(dict)
+        for tid, seq in merged_boxes.items():
+            seq = sorted(seq, key=lambda r: r[0])
+            frames = [r[0] for r in seq]
+            raw = [(r[1], r[2], r[3], r[4]) for r in seq]
+            smooth = ema_boxes(frames, raw, self.p.smoothing.box_alpha)
+            smap = state_at.get(tid, {})
+            for fi, box in zip(frames, smooth):
+                state = smap.get(fi)
+                if state is None:
+                    continue
+                per_frame[fi][tid] = (box, state)
+        return per_frame
+
+    def render_stabilized(self, video_path: str | None = None):
+        """Yield (frame_index, progress, annotated BGR frame) re-drawn from the
+        smoothed, reconciled results — the stable clip with no box jitter or
+        state flicker. Requires a completed :meth:`run`."""
+        index = self._stable_frame_index()
+        video = video_path or self.p.video_path
+        cap = cv2.VideoCapture(video)
+        if not cap.isOpened():
+            raise RuntimeError(f"Cannot open video: {video}")
+        total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        start = max(0, self.p.process_range.start_frame)
+        end = self.p.process_range.end_frame
+        end = total if end < 0 else min(end, total)
+        span = max(1, end - start)
+        cap.set(cv2.CAP_PROP_POS_FRAMES, start)
+
+        # scene banner replays from the smoothed staffing timeline
+        scene_at = {}
+        if self.p.scene.enabled:
+            frames, sm = self._scene_smoothed()
+            hc = {f: h for f, h, _ in self.scene_raw}
+            scene_at = {f: (f, hc.get(f, 0), s) for f, s in zip(frames, sm)}
+
+        fi = start
+        while fi < end:
+            ok, frame = cap.read()
+            if not ok:
+                break
+            frame_tracks = {
+                tid: {"box": tuple(int(v) for v in box), "state": state,
+                      "keypoints": None}
+                for tid, (box, state) in index.get(fi, {}).items()
+            }
+            self._annotate(frame, frame_tracks)
+            if fi in scene_at:
+                self._annotate_scene(frame, scene_at[fi])
+            yield fi, (fi - start + 1) / span, frame
+            fi += 1
+        cap.release()
 
     def smoothed_summary_df(self) -> pd.DataFrame:
         """Per-track state totals computed from SMOOTHED states."""

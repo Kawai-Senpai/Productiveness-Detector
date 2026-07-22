@@ -144,6 +144,23 @@ class Keypoints:
             return None
         return float(abs(ank[1] - hp[1])) / ts
 
+    def torso_lean(self) -> float | None:
+        """Angle of the shoulder→hip axis away from vertical, in degrees.
+
+        ~0 standing upright, ~90 with the torso horizontal. This is what
+        separates bending over at the waist (large lean, knees fairly straight)
+        from squatting (small lean, knees bent)."""
+        import math
+        sh = self._mid(L_SHOULDER, R_SHOULDER)
+        hp = self._mid(L_HIP, R_HIP)
+        if sh is None or hp is None:
+            return None
+        dx, dy = float(hp[0] - sh[0]), float(hp[1] - sh[1])
+        if dx == 0.0 and dy == 0.0:
+            return None
+        # angle from the vertical axis; abs so left/right lean read the same
+        return float(abs(math.degrees(math.atan2(abs(dx), abs(dy)))))
+
     def wrist_above_shoulder(self, side: str) -> bool | None:
         wrist = self.pt(L_WRIST if side == "left" else R_WRIST)
         sh = self.pt(L_SHOULDER if side == "left" else R_SHOULDER)

@@ -87,6 +87,26 @@ def smooth_track(frames: list[int], states: list[str], fps: float,
     return out
 
 
+def ema_boxes(frames: list[int], boxes: list[tuple[float, float, float, float]],
+              alpha: float = 0.4) -> list[tuple[float, float, float, float]]:
+    """Exponentially smooth a per-frame box sequence so it stops jittering.
+
+    ``alpha`` is the weight of the new observation (0.4 = fairly steady, still
+    tracks real movement). Corners are smoothed independently; the sequence is
+    assumed already sorted by frame. Contiguity is not required — this only
+    smooths the observed frames, gaps are left to the caller.
+    """
+    out: list[tuple[float, float, float, float]] = []
+    prev: tuple[float, float, float, float] | None = None
+    for b in boxes:
+        if prev is None:
+            prev = b
+        else:
+            prev = tuple(alpha * n + (1 - alpha) * p for n, p in zip(b, prev))
+        out.append(prev)
+    return out
+
+
 def segments_from_states(frames: list[int], states: list[str], fps: float):
     """Collapse a per-frame state list into contiguous segments.
 

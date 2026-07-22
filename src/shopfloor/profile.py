@@ -115,7 +115,22 @@ class Thresholds:
     sub_imgsz: int = 640
     # detection-quality preset: "fast" | "balanced" | "high" | "maximum" |
     # "custom". Anything but "custom" overrides imgsz/sub_imgsz from QUALITY_PRESETS.
-    quality: str = "balanced"
+    # "high" (1536) by default: measured on a real shop-floor frame, 1280 misses
+    # people ~60px tall at the back of the room while 1536 finds them at the
+    # same confidence. Image size — not a lower conf — is what recovers them.
+    quality: str = "high"
+    # Tiled detection: split each frame into overlapping tiles and detect on
+    # each, so distant people are large relative to their tile. Costs
+    # rows*cols forward passes per frame, so it is off unless asked for.
+    tiled_detection: bool = False
+    tile_rows: int = 2
+    tile_cols: int = 2           # 4 passes/frame, not 6; keeps most of the reach
+    tile_overlap: float = 0.25   # fraction of a tile, so people on seams survive
+    # Tiling every frame is the cost driver. Tile once every N frames and run a
+    # single whole-frame pass on the frames in between; the same ByteTracker
+    # carries IDs across both, so a distant worker seen on a tiled frame keeps
+    # its track through the cheap frames. 1 = tile every frame (old behaviour).
+    tile_every: int = 3
     tracker: str = "bytetrack.yaml"
     track_buffer: int = 60
     # motion / idle
@@ -128,7 +143,9 @@ class Thresholds:
     idle_seconds: float = 45.0
     offzone_idle_seconds: float = 60.0
     # grouping
-    group_eps_m: float = 1.2
+    # 1.2m only linked people almost shoulder-to-shoulder; a normal standing
+    # huddle spans wider, so members on the far side were left out.
+    group_eps_m: float = 1.8
     group_min_size: int = 2
     group_confirm_seconds: float = 5.0
     # trajectory (repeated movement)
@@ -164,15 +181,41 @@ class ProcessRange:
     end_frame: int = -1
 
 
+#: Selectable YOLO weights, smallest -> largest. Bigger models find small,
+#: distant people far more reliably at the cost of speed; the weights are
+#: downloaded by ultralytics on first use if not already in models/.
+#: YOLO26 is the newer family and generally beats the same-size YOLO11 on
+#: small/distant objects, which is our weak spot. YOLO11 is kept because it is
+#: the better-proven fallback if a v26 weight misbehaves.
+DETECT_MODELS = [
+    ("yolo26n.pt", "Nano — fastest, weakest on distant people"),
+    ("yolo26m.pt", "Medium — recommended for far workers"),
+    ("yolo26l.pt", "Large — stronger, slower"),
+    ("yolo26x.pt", "X-Large — strongest, slowest"),
+]
+POSE_MODELS = [
+    ("yolo26n-pose.pt", "Nano — fastest, weakest on distant people"),
+    ("yolo26m-pose.pt", "Medium — recommended for far workers"),
+    ("yolo26l-pose.pt", "Large — stronger, slower"),
+    ("yolo26x-pose.pt", "X-Large — strongest, slowest"),
+]
+
+
 @dataclass
 class PoseSettings:
     """Pose model + user rules. Rules stored as plain dicts here; the pipeline
     hydrates them into PoseRule objects (avoids a circular import)."""
 
-    enabled: bool = False
-    pose_weights: str = "yolo11n-pose.pt"
-    min_person_height_px: int = 160   # only run pose on large/near people
-    conf: float = 0.25
+    enabled: bool = True
+    # Medium by default: nano misses small/distant people badly on a wide
+    # shop-floor view, which is exactly the case that matters here.
+    pose_weights: str = "yolo26m-pose.pt"
+    # Gate on person height in px. 160 only caught near-camera people; 80
+    # reaches mid/back-of-floor workers, which is usually what you want on a
+    # wide shop-floor view. Lower it further if the back of the room matters
+    # more than keypoint reliability.
+    min_person_height_px: int = 80
+    conf: float = 0.20                # smaller/distant people score lower
     draw_skeleton: bool = True
     rules: list[dict] = field(default_factory=list)   # PoseRule.to_dict()
 
@@ -183,6 +226,10 @@ class SmoothingSettings:
     median_window: int = 5
     min_state_seconds: float = 1.0
     bridge_gap_seconds: float = 1.0
+    # EMA weight for the new box each frame in the stabilized clip. Lower =
+    # steadier boxes (more lag), higher = snappier (more jitter). 0.4 keeps
+    # boxes calm while still following real movement.
+    box_alpha: float = 0.4
 
 
 @dataclass
@@ -193,7 +240,7 @@ class SceneSettings:
     moment. The resulting timeline is smoothed with its own window so brief
     detection dropouts don't create flicker."""
 
-    enabled: bool = False
+    enabled: bool = True
     expected_people: int = 1
     # own smoothing so the scene timeline can be steadier than per-track
     median_window: int = 9
@@ -204,11 +251,100 @@ def default_priority() -> list[str]:
     """Default override order (earlier = wins). Pose labels are inserted
     by the GUI when rules are added; these are the built-in behaviours."""
     return [
+        # Specific, high-confidence poses first — they describe what a person
+        # is actually doing and must beat the generic motion states below.
+        "ARMS_RAISED", "SQUATTING", "BENDING_OVER", "CROUCHING",
+        # Distraction signals next: seeing a phone is more informative than
+        # "they were moving", so it should not be masked by WORKING.
         "POSSIBLE_PHONE_CALL", "POSSIBLE_PHONE_LOOK",
-        "POSSIBLE_PHONE_INTERACTION", "GROUP_INTERACTION",
-        "REPEATED_MOVEMENT", "WAITING", "WORKING", "TRANSIT",
-        "IDLE", "UNKNOWN",
+        "POSSIBLE_PHONE_INTERACTION",
+        "GROUP_INTERACTION", "REPEATED_MOVEMENT",
+        # Generic motion-derived states, most specific to least.
+        "WAITING", "WORKING", "TRANSIT", "IDLE",
+        "UNKNOWN",
     ]
+
+
+#: The three buckets every label falls into. Everything the report says about
+#: productivity reduces to this split; NEUTRAL is excluded from the ratio
+#: entirely (shown, but it neither helps nor hurts the score).
+PRODUCTIVE = "productive"
+UNPRODUCTIVE = "unproductive"
+NEUTRAL = "neutral"
+CLASSES = (PRODUCTIVE, UNPRODUCTIVE, NEUTRAL)
+
+
+def default_classification() -> dict[str, str]:
+    """Default productive/unproductive call for the built-in labels.
+
+    Pose labels added later are *not* seeded here — the GUI merges them in as
+    NEUTRAL so a new rule never silently counts as work."""
+    return {
+        "WORKING": PRODUCTIVE,
+        "TRANSIT": PRODUCTIVE,
+        "CROUCHING": PRODUCTIVE,
+        "ARMS_RAISED": PRODUCTIVE,
+        # Hands-on postures over a machine or at floor level — this is work.
+        "BENDING_OVER": PRODUCTIVE,
+        "SQUATTING": PRODUCTIVE,
+        "POSSIBLE_PHONE_CALL": UNPRODUCTIVE,
+        "POSSIBLE_PHONE_LOOK": UNPRODUCTIVE,
+        "POSSIBLE_PHONE_INTERACTION": UNPRODUCTIVE,
+        # People clustered together on a shop floor are usually collaborating
+        # (handover, joint task, instruction) — treating that as slacking is
+        # the wrong default. Flip it per-site if your floor differs.
+        "GROUP_INTERACTION": PRODUCTIVE,
+        "REPEATED_MOVEMENT": UNPRODUCTIVE,
+        "WAITING": UNPRODUCTIVE,
+        "IDLE": UNPRODUCTIVE,
+        "UNKNOWN": NEUTRAL,
+    }
+
+
+#: Sensible defaults for the built-in pose-rule labels, so a freshly loaded
+#: preset is usable without hand-classifying every row. CROUCHING and
+#: ARMS_RAISED are hands-on shop-floor actions — they read as work.
+_POSE_DEFAULTS = {
+    "CROUCHING": PRODUCTIVE,
+    "ARMS_RAISED": PRODUCTIVE,
+}
+
+
+def _to_v26(weights: str) -> str:
+    """Map a legacy yolo11 weight name onto its yolo26 equivalent, keeping the
+    size. Sizes we no longer offer (s) fall back to the nearest we do."""
+    # nano/small were the old defaults nobody actually chose, and nano is
+    # exactly what makes distant workers get missed — lift those to medium.
+    if weights in ("yolo11n.pt", "yolo11s.pt"):
+        return "yolo26m.pt"
+    if weights in ("yolo11n-pose.pt", "yolo11s-pose.pt"):
+        return "yolo26m-pose.pt"
+    return weights.replace("yolo11", "yolo26")
+
+
+def default_pose_class(label: str) -> str:
+    """Best-guess class for a label with no stored decision. Known pose labels
+    get a real default; anything genuinely custom stays NEUTRAL, since we
+    cannot know whether a user's own rule means work."""
+    if label in _POSE_DEFAULTS:
+        return _POSE_DEFAULTS[label]
+    if label.startswith("POSSIBLE_PHONE"):
+        return UNPRODUCTIVE
+    return NEUTRAL
+
+
+@dataclass
+class ReconcileSettings:
+    """Post-run stitching of fragmented track IDs onto one person.
+
+    ByteTrack starts a new ID after an occlusion, so one person can appear as
+    several short "tracks". These bounds are deliberately tight — merging two
+    different people is worse than leaving a fragment split."""
+
+    enabled: bool = True
+    max_gap_seconds: float = 3.0    # longest disappearance still linked
+    max_jump_px: float = 120.0      # drift budget, scaled by person size + gap
+    max_color_dist: float = 60.0    # torso mean-BGR distance (0-441)
 
 
 @dataclass
@@ -225,9 +361,11 @@ class Profile:
     pose: PoseSettings = field(default_factory=PoseSettings)
     smoothing: SmoothingSettings = field(default_factory=SmoothingSettings)
     scene: SceneSettings = field(default_factory=SceneSettings)
+    reconcile: ReconcileSettings = field(default_factory=ReconcileSettings)
     priority: list[str] = field(default_factory=default_priority)
-    model_weights: str = "yolo11n.pt"
-    phone_model_weights: str = "yolo11n.pt"
+    classification: dict[str, str] = field(default_factory=default_classification)
+    model_weights: str = "yolo26m.pt"
+    phone_model_weights: str = "yolo26m.pt"
 
     # ---- persistence -------------------------------------------------
     def to_dict(self) -> dict:
@@ -238,12 +376,49 @@ class Profile:
         d = dict(d)
         d["zones"] = [Zone(**z) for z in d.get("zones", [])]
         d["floor"] = FloorTransform(**d.get("floor", {}))
-        d["thresholds"] = Thresholds(**d.get("thresholds", {}))
+        th = dict(d.get("thresholds", {}))
+        # "balanced" (1280) was the old default and demonstrably loses the
+        # people at the back of the room — lift those presets to "high".
+        if th.get("quality") == "balanced":
+            th.pop("quality")
+            th.pop("imgsz", None)
+            th.pop("sub_imgsz", None)
+        d["thresholds"] = Thresholds(**th)
+        d["thresholds"].apply_quality()
         d["process_range"] = ProcessRange(**d.get("process_range", {}))
-        d["pose"] = PoseSettings(**d.get("pose", {}))
+        pose_d = dict(d.get("pose", {}))
+        # 160px was the old default and only caught near-camera people. Presets
+        # still carrying it never had the value chosen deliberately, so move
+        # them to the wider default; anything else the user set is respected.
+        if pose_d.get("min_person_height_px") == 160:
+            pose_d.pop("min_person_height_px")
+        # We now ship YOLO26 only. Migrate any YOLO11 weight from an older
+        # preset to the same size in v26, keeping the user's size choice.
+        if str(pose_d.get("pose_weights", "")).startswith("yolo11"):
+            pose_d["pose_weights"] = _to_v26(pose_d["pose_weights"])
+        d["pose"] = PoseSettings(**pose_d)
+        for key in ("model_weights", "phone_model_weights"):
+            if str(d.get(key, "")).startswith("yolo11"):
+                d[key] = _to_v26(d[key])
         d["smoothing"] = SmoothingSettings(**d.get("smoothing", {}))
         d["scene"] = SceneSettings(**d.get("scene", {}))
+        d["reconcile"] = ReconcileSettings(**d.get("reconcile", {}))
         d.setdefault("priority", default_priority())
+        # Older presets predate classification. Seed the built-in defaults, let
+        # anything stored win, and default any remaining label (custom poses)
+        # to NEUTRAL rather than guessing that it means work.
+        cls_map = default_classification()
+        for lab, stored in (d.get("classification") or {}).items():
+            # A stored NEUTRAL on a built-in label means "never decided" (early
+            # presets were written before defaults existed) — keep the sensible
+            # default rather than silently dropping it out of the score. An
+            # explicit productive/unproductive choice always wins.
+            if stored == NEUTRAL and lab in cls_map:
+                continue
+            cls_map[lab] = stored
+        for lab in d["priority"]:
+            cls_map.setdefault(lab, default_pose_class(lab))
+        d["classification"] = cls_map
         return cls(**d)
 
 
