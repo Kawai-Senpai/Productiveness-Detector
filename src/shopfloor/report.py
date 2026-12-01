@@ -326,7 +326,7 @@ def _timeline_svg(frames, sm_states, fps, offset_s, hexfn=_hex,
     parts = [f'<svg viewBox="0 0 {width} {height}" width="100%" '
              f'height="{height}" preserveAspectRatio="none" '
              f'role="img" class="tl">']
-    for seg in segments_from_states(frames, seq, fps):
+    for seg in segments_from_states(frames, seq, fps, split_gaps=True):
         x = (seg["start_frame"] - f0) / span * width
         w = max(0.5, (seg["end_frame"] - seg["start_frame"] + 1) / span * width)
         vt = max(0.0, seg["start_s"] - offset_s)
@@ -475,7 +475,8 @@ def _scene_section(pipe, profile, offset_s, start_dt=None) -> str:
 
 def build_report(pipe, profile, out_path: Path, events_df: pd.DataFrame,
                  video_name: str | None = None,
-                 stabilized_name: str | None = None) -> Path:
+                 stabilized_name: str | None = None,
+                 ppe_timeline: pd.DataFrame | None = None) -> Path:
     """Render the HTML report. ``pipe`` is a finished :class:`Pipeline`.
 
     ``video_name`` is the relative filename of the annotated (live) video
@@ -503,7 +504,11 @@ def build_report(pipe, profile, out_path: Path, events_df: pd.DataFrame,
     # #1 is the most-present person.
     display_no = {tid: i + 1 for i, tid in enumerate(order)}
     def _name(tid) -> str:
-        return f"Person {display_no.get(tid, '?')}"
+        return f"Person {display_no[tid]}" if tid in display_no else "Track"
+
+    from .ppe_report import STYLES as PPE_STYLES, safety_dashboard
+    safety = safety_dashboard(ppe_timeline, events_df, offset_s, _name)
+    safety_link = '<a href="#safety">Safety dashboard</a>' if safety else ""
 
     start_dt = None
     try:
@@ -953,14 +958,17 @@ table.sortable th[data-sort]:hover{{color:var(--ink)}}
 @media(max-width:640px){{.ov{{grid-template-columns:1fr}}}}
 tr.seekrow{{cursor:pointer}}
 tr.seekrow:hover td{{background:color-mix(in srgb,var(--accent) 12%,transparent)}}
+{PPE_STYLES if safety else ""}
 </style></head><body>
 <div class="wrap">
   <header class="top">
     <h1>Shop-floor activity report</h1>
     <div class="subline">{vid_name} &middot; {n_tracks} tracks &middot;
       fps {fps:.1f}</div>
+    {safety_link}
   </header>
   {player}
+  {safety}
   {kpi_strip}
   {legend}
   {player_note}

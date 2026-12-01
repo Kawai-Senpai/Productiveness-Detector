@@ -366,6 +366,22 @@ class ReconcileSettings:
 
 
 @dataclass
+class PPEConfig:
+    enabled: bool = False
+    weights: str = "buildvision-hazards-v0.3.pt"
+    imgsz: int = 416
+    min_person_height_px: int = 90
+    sample_seconds: float = 0.22
+    confirm_seconds: float = 0.45
+    max_evidence_gap_seconds: float = 0.65
+    helmet_present_conf: float = 0.32
+    helmet_missing_conf: float = 0.28
+    vest_present_conf: float = 0.50
+    vest_missing_conf: float = 0.35
+    confidence_margin: float = 0.07
+
+
+@dataclass
 class Profile:
     video_path: str = ""
     video_key: str = ""
@@ -384,6 +400,7 @@ class Profile:
     classification: dict[str, str] = field(default_factory=default_classification)
     model_weights: str = "yolo26m.pt"
     phone_model_weights: str = "yolo26m.pt"
+    ppe: PPEConfig = field(default_factory=PPEConfig)
 
     # ---- persistence -------------------------------------------------
     def to_dict(self) -> dict:
@@ -421,6 +438,7 @@ class Profile:
         d["smoothing"] = SmoothingSettings(**d.get("smoothing", {}))
         d["scene"] = SceneSettings(**d.get("scene", {}))
         d["reconcile"] = ReconcileSettings(**d.get("reconcile", {}))
+        d["ppe"] = PPEConfig(**d.get("ppe", {}))
         d.setdefault("priority", default_priority())
         # Older presets predate classification. Seed the built-in defaults, let
         # anything stored win, and default any remaining label (custom poses)

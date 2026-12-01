@@ -18,6 +18,7 @@ frames are filled from the surrounding, already-observed state.
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 
@@ -131,8 +132,8 @@ def consolidate_events(rows: list[list], bridge_gap_s: float,
     merge spans whose gap is ``<= bridge_gap_s`` into one, then discard any
     merged span shorter than ``min_seconds``.
 
-    ``rows`` are ``[track_id, kind, start_s, end_s, duration_s]`` (the shape of
-    ``Pipeline.event_rows``). Returns rows in the same shape, start-sorted.
+    ``rows`` are ``[track_id, kind, start_s, end_s, duration_s]``.
+    Returns rows in the same shape, start-sorted.
     Bridging wins over the min-duration cut: many 0.1s blips close together
     become one real span and survive, which is the whole point.
     """
@@ -166,7 +167,8 @@ def consolidate_events(rows: list[list], bridge_gap_s: float,
     return merged
 
 
-def segments_from_states(frames: list[int], states: list[str], fps: float):
+def segments_from_states(frames: Sequence[int], states: Sequence[str], fps: float,
+                         *, split_gaps: bool = False):
     """Collapse a per-frame state list into contiguous segments.
 
     Yields dicts: {state, start_frame, end_frame, start_s, end_s, duration_s}.
@@ -175,7 +177,8 @@ def segments_from_states(frames: list[int], states: list[str], fps: float):
         return
     start = 0
     for j in range(1, len(frames) + 1):
-        if j == len(frames) or states[j] != states[start]:
+        if (j == len(frames) or states[j] != states[start]
+                or (split_gaps and frames[j] != frames[j - 1] + 1)):
             sf, ef = frames[start], frames[j - 1]
             yield {
                 "state": states[start],

@@ -7,73 +7,18 @@ Keeps the UI responsive and gives the live preview the user asked for.
 
 from __future__ import annotations
 
-import os
-import sys
-from contextlib import contextmanager
 from pathlib import Path
 
-import cv2
-import numpy as np
 import pandas as pd
 from PySide6.QtCore import QThread, Signal
 
+from . import ppe
 from .pipeline import Pipeline, make_run_dir
 from .profile import Profile
+from .video_io import open_writer
 
 
-def _open_writer(path: Path, fps: float, w: int, h: int):
-    """Open a VideoWriter the report's <video> tag can actually play, returning
-    ``(writer, actual_path)`` — the extension may change to match the codec that
-    opened.
-
-    On many Windows OpenCV builds ``avc1`` (H.264) routes through Cisco's
-    OpenH264 DLL; when that DLL is absent the writer fails to initialise and
-    FFMPEG dumps a loud error. We suppress that log, then fall back to VP9 in a
-    ``.webm`` container — VP9 ships with OpenCV's FFMPEG and every modern
-    browser decodes it, so the embedded player still works without OpenH264.
-    ``mp4v`` is the last resort: it always opens, but Chrome/Firefox won't play
-    it, so it's only used if nothing browser-friendly is available.
-    """
-    # (fourcc, extension) in order of preference. First that opens wins.
-    # VP8 before VP9: it's the most universally present encoder in OpenCV's
-    # bundled FFMPEG, and every browser that plays VP9 also plays VP8.
-    candidates = [("avc1", ".mp4"), ("VP80", ".webm"),
-                  ("vp09", ".webm"), ("mp4v", ".mp4")]
-    for tag, ext in candidates:
-        target = path.with_suffix(ext)
-        # Silence FFMPEG's stderr while probing so a missing OpenH264 DLL does
-        # not print a scary (and here, expected) error for a codec we skip past.
-        with _suppress_stderr():
-            writer = cv2.VideoWriter(str(target), cv2.VideoWriter_fourcc(*tag),
-                                     fps, (w, h))
-            opened = writer.isOpened()
-        if opened:
-            return writer, target
-        writer.release()
-    return None, path
-
-
-@contextmanager
-def _suppress_stderr():
-    """Redirect the C-level stderr (fd 2) around a block, so native FFMPEG /
-    OpenH264 logs don't leak to the console. Restores it afterwards."""
-    try:
-        stderr_fd = sys.stderr.fileno()
-    except (AttributeError, ValueError, OSError):
-        yield                      # no real fd (e.g. captured) — nothing to do
-        return
-    saved = os.dup(stderr_fd)
-    devnull = os.open(os.devnull, os.O_WRONLY)
-    try:
-        os.dup2(devnull, stderr_fd)
-        yield
-    finally:
-        os.dup2(saved, stderr_fd)
-        os.close(devnull)
-        os.close(saved)
-
-
-def _write_workbook(pipe, profile, path: Path, events_df):
+def _write_workbook(pipe, profile, path: Path, events_df, ppe_timeline=None):
     """Write every table into one .xlsx, including the productive/unproductive
     split. Returns None if no Excel engine is installed — CSVs are always
     written, so a missing optional dependency must not fail the run."""
@@ -107,7 +52,9 @@ def _write_workbook(pipe, profile, path: Path, events_df):
             "productive_pct": (round(100 * secs[profile_mod.PRODUCTIVE] / judged, 1)
                                if judged else None),
         })
-    split_df = pd.DataFrame(rows).sort_values("present_s", ascending=False)
+    split_df = pd.DataFrame(rows, columns=["track_id", "present_s", "productive_s",
+                                         "unproductive_s", "neutral_s", "productive_pct"])
+    split_df = split_df.sort_values("present_s", ascending=False)
     labels_df = pd.DataFrame(
         [{"label": s, "counts_as": cmap.get(s, profile_mod.NEUTRAL),
           "total_s": round(n * per, 1)}
@@ -119,6 +66,10 @@ def _write_workbook(pipe, profile, path: Path, events_df):
         events_df.to_excel(xl, sheet_name="events", index=False)
         pipe.smoothed_summary_df().to_excel(
             xl, sheet_name="track_summary", index=False)
+        if ppe_timeline is not None:
+            ppe.summary(ppe_timeline, events_df).to_excel(
+                xl, sheet_name="ppe_summary", index=False)
+            ppe_timeline.to_excel(xl, sheet_name="ppe_timeline", index=False)
         if profile.scene.enabled:
             pipe.scene_timeline_df().to_excel(
                 xl, sheet_name="scene", index=False)
@@ -159,7 +110,7 @@ class AnalysisWorker(QThread):
                     break
                 if writer is None:
                     h, w = frame.shape[:2]
-                    writer, path = _open_writer(
+                    writer, path = open_writer(
                         self.output_dir / "stabilized.mp4",
                         self.profile.fps, w, h)
                     if writer is None:
@@ -187,7 +138,7 @@ class AnalysisWorker(QThread):
                 if self.write_video:
                     if writer is None:
                         h, w = fr.frame.shape[:2]
-                        writer, path = _open_writer(
+                        writer, path = open_writer(
                             self.output_dir / "annotated.mp4",
                             self.profile.fps, w, h)
                         if writer is not None:
@@ -212,7 +163,12 @@ class AnalysisWorker(QThread):
 
             out = self.output_dir
             pipe.timeline_df().to_csv(out / "timeline.csv", index=False)
-            ev = pipe.events_df(); ev.to_csv(out / "events.csv", index=False)
+            pipe.tracks_detail_df().to_csv(out / "tracks_detail.csv", index=False)
+            ppe_timeline = pipe.ppe_timeline_df() if self.profile.ppe.enabled else None
+            ev = pipe.events_df(ppe_timeline)
+            ev.to_csv(out / "events.csv", index=False)
+            ppe_paths = (ppe.write_tables(out, self.profile, ppe_timeline, ev)
+                         if ppe_timeline is not None else {})
             pipe.summary_df().to_csv(out / "track_summary.csv", index=False)
             pipe.smoothed_summary_df().to_csv(
                 out / "track_summary_smoothed.csv", index=False)
@@ -220,13 +176,14 @@ class AnalysisWorker(QThread):
             if self.profile.scene.enabled:
                 scene_csv = out / "scene_timeline.csv"
                 pipe.scene_timeline_df().to_csv(scene_csv, index=False)
-            xlsx = _write_workbook(pipe, self.profile, out / "report.xlsx", ev)
+            xlsx = _write_workbook(pipe, self.profile, out / "report.xlsx", ev, ppe_timeline)
             from .report import build_report
             # Embed the clips under their real filenames — the codec fallback
             # may have written .webm instead of .mp4, so use what was produced.
             report_path = build_report(pipe, self.profile, out / "report.html",
                                        ev, video_name=annotated_name,
-                                       stabilized_name=stable_name)
+                                       stabilized_name=stable_name,
+                                       ppe_timeline=ppe_timeline)
             self.finished_ok.emit({
                 "output_dir": str(out),
                 "annotated": (str(out / annotated_name)
@@ -239,6 +196,7 @@ class AnalysisWorker(QThread):
                 "scene": str(scene_csv) if scene_csv else None,
                 "report": str(report_path),
                 "excel": str(xlsx) if xlsx else None,
+                **ppe_paths,
                 "stopped": self._stop,
             })
         except Exception as exc:  # surface to the UI rather than crashing

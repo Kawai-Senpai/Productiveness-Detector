@@ -1,7 +1,7 @@
 {
   "name": "kul_ch38",
   "profile": {
-    "video_path": "E:\\Python and AI\\Other\\Productiveness-Detector\\tests\\inputs\\kul_ch38_20260717150232_20260717161531.mp4",
+    "video_path": "tests/input/kul_ch38_20260717150232_20260717161531.mp4",
     "video_key": "kul_ch38_20260717150232_20260717161531__71f6e6c8",
     "fps": 18.000001843341757,
     "width": 1920,
@@ -779,10 +779,24 @@
       "IDLE": "unproductive",
       "UNKNOWN": "neutral"
     },
+    "ppe": {
+      "enabled": true,
+      "weights": "buildvision-hazards-v0.3.pt",
+      "imgsz": 416,
+      "min_person_height_px": 100,
+      "sample_seconds": 0.22,
+      "confirm_seconds": 0.44,
+      "max_evidence_gap_seconds": 0.70,
+      "helmet_present_conf": 0.30,
+      "helmet_missing_conf": 0.19,
+      "vest_present_conf": 0.74,
+      "vest_missing_conf": 0.32,
+      "confidence_margin": 0.07
+    },
     "model_weights": "yolo26x.pt",
     "phone_model_weights": "yolo26x.pt"
   },
   "recent_videos": [
-    "E:\\Python and AI\\Other\\Productiveness-Detector\\tests\\inputs\\kul_ch38_20260717150232_20260717161531.mp4"
+    "tests/input/kul_ch38_20260717150232_20260717161531.mp4"
   ]
 }

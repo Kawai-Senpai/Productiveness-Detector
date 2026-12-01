@@ -1,0 +1,679 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Activity report — kul_ch38_20260717150232_20260717161531.mp4</title>
+<style>
+/* Serious light report: pure white field, restrained ink, hairline borders.
+   No drop shadows, no loud accent — structure comes from the grid, generous
+   whitespace and 1px lines. The accent is a muted slate used sparingly. */
+:root{--bg:#ffffff;--surface:#ffffff;--surface2:#f7f8f9;--ink:#1a1d21;
+  --muted:#6b7280;--line:#e5e7eb;--accent:#1f2937;--accent-ink:#ffffff;
+  --ok:#1f9d55;--bad:#d64545;--radius:8px;}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);
+  font:14px/1.55 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+  padding:0 20px 64px}
+.wrap{max-width:1180px;margin:0 auto}
+header.top{position:sticky;top:0;z-index:20;background:var(--bg);
+  padding:18px 0 12px;margin:0 auto;border-bottom:1px solid var(--line)}
+h1{font-size:17px;margin:0;letter-spacing:.01em;font-weight:600}
+.subline{color:var(--muted);font-size:12px;margin-top:2px}
+.player{margin:12px auto 16px;background:var(--surface);
+  border:1px solid var(--line);border-radius:var(--radius);padding:10px}
+.player video{width:100%;max-height:52vh;border-radius:9px;display:block;
+  background:#000}
+.playhint{color:var(--muted);font-size:12px;padding:8px 4px 2px}
+.playhint.flash{color:var(--accent);font-weight:600}
+.srcpick{display:flex;gap:6px;margin-top:8px}
+.srcbtn{font:inherit;font-size:12px;cursor:pointer;padding:4px 12px;
+  border:1px solid var(--line);background:var(--surface);color:var(--muted);
+  border-radius:6px}
+.srcbtn.on{background:var(--accent);border-color:var(--accent);
+  color:var(--accent-ink);font-weight:600}
+.note{color:var(--muted);font-size:12px;margin:10px auto;padding:10px 12px;
+  background:var(--surface);border:1px solid var(--line);
+  border-radius:var(--radius)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));
+  gap:10px;margin:14px 0}
+.stat{background:var(--surface);border:1px solid var(--line);
+  border-radius:var(--radius);padding:13px 15px}
+.stat-v{font-size:25px;font-weight:600;letter-spacing:-.02em;line-height:1.15}
+.stat-k{font-size:10.5px;font-weight:600;margin-top:4px;
+  text-transform:uppercase;letter-spacing:.07em;color:var(--muted)}
+.stat-s{font-size:11.5px;color:var(--muted);margin-top:2px}
+.legend{display:flex;flex-wrap:wrap;gap:10px;margin:10px 0;font-size:12px}
+.legend .lg{display:inline-flex;align-items:center;gap:5px;color:var(--muted)}
+.legend i,.st i{width:11px;height:11px;border-radius:3px;display:inline-block}
+.card{margin:0 auto 14px;background:var(--surface);border:1px solid var(--line);
+  border-radius:var(--radius);padding:18px 20px}
+.card h2{font-size:14px;font-weight:600;letter-spacing:.01em}
+.hd{display:flex;gap:16px;align-items:center;margin-bottom:2px}
+.tag{display:inline-block;font-size:9.5px;font-weight:700;letter-spacing:.09em;
+  color:var(--accent);border:1px solid var(--accent);
+  padding:2px 7px;border-radius:4px;margin-bottom:6px}
+.thumb img{height:110px;border-radius:8px;display:block}
+.thumb .noimg{height:110px;width:78px;display:flex;align-items:center;
+  justify-content:center;background:var(--surface2);color:var(--muted);
+  border-radius:8px;font-size:11px;text-align:center}
+.meta h2{margin:0;font-size:15px;font-weight:600}
+.meta h2 .tid{font-size:11px;font-weight:500;color:var(--muted);
+  margin-left:5px;font-variant-numeric:tabular-nums}
+.kpi{display:flex;align-items:baseline;gap:7px;margin:3px 0}
+.kpi b{font-size:26px;letter-spacing:-.02em;font-weight:600}
+.kpi span{color:var(--muted);font-size:12px}
+.sub{color:var(--muted);font-size:12px;margin-bottom:8px}
+.muted{color:var(--muted)}
+.lbl{font-size:11px;text-transform:uppercase;letter-spacing:.05em;
+  color:var(--muted);margin:14px 0 5px;font-weight:600}
+svg.tl,svg.bd{border-radius:5px;display:block;background:var(--surface2);
+  border:1px solid var(--line)}
+svg.tl .seg{cursor:pointer;transition:opacity .12s}
+svg.tl:hover .seg{opacity:.55}
+svg.tl .seg:hover{opacity:1;stroke:var(--ink);stroke-width:1.5}
+/* The three per-track strips share one frame axis; keep them flush so a
+   vertical column reads as the same instant across split / state / events. */
+.trackcard svg.tl{margin-bottom:2px}
+svg.tl.evstrip{background:var(--surface2)}
+/* shared time ruler under the strip stack: ticks + labels, read against the
+   same axis. Not interactive — purely a scale. */
+svg.axis{display:block;margin:1px 0 4px;overflow:visible}
+svg.axis .ax-tk{stroke:var(--muted);stroke-width:1}
+svg.axis .ax-lb{font:500 9.5px system-ui,sans-serif;fill:var(--muted)}
+/* headcount line chart */
+svg.hc{display:block;background:var(--surface2);border:1px solid var(--line);
+  border-radius:5px;overflow:visible}
+svg.hc .hc-grid{stroke:var(--line);stroke-width:1}
+svg.hc .hc-yl{font:500 9px system-ui,sans-serif;fill:var(--muted);
+  text-anchor:end}
+svg.hc .hc-under{fill:#d64545;opacity:.09}
+svg.hc .hc-thr{stroke:#d64545;stroke-width:1.3;stroke-dasharray:5 4;opacity:.8}
+svg.hc .hc-thrl{font:600 9px system-ui,sans-serif;fill:#b5302f}
+svg.hc .hc-raw{fill:none;stroke:#9aa1ab;stroke-width:1;opacity:.7;
+  vector-effect:non-scaling-stroke}
+svg.hc .hc-smooth{fill:none;stroke:#1f2937;stroke-width:2;
+  stroke-linejoin:round;vector-effect:non-scaling-stroke}
+svg.hc .hc-seek{cursor:pointer}
+svg.hc .hc-seek:hover{fill:rgba(31,41,55,.06)!important}
+.hc-key{width:16px;height:0;border-top-width:3px;border-top-style:solid;
+  display:inline-block;vertical-align:middle}
+.hc-key.raw{border-top-color:#9aa1ab}
+.hc-key.smooth{border-top-color:#1f2937}
+.hc-key.thr{border-top-style:dashed;border-top-color:#d64545}
+.hc-key.under{height:11px;border:0;border-radius:3px;
+  background:rgba(214,69,69,.18)}
+.chips{display:flex;flex-wrap:wrap;gap:7px;margin-top:4px}
+.chip{font:inherit;font-size:12px;cursor:pointer;border:1px solid var(--line);
+  background:var(--surface2);color:var(--ink);padding:4px 10px;border-radius:999px;
+  transition:background .12s,border-color .12s}
+.chip:hover{background:var(--accent);color:var(--accent-ink);
+  border-color:var(--accent)}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:8px}
+@media(max-width:640px){.cols{grid-template-columns:1fr}
+  .player{top:76px} header.top{padding-top:14px}}
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th,td{text-align:left;padding:4px 6px;border-bottom:1px solid var(--line)}
+th{color:var(--muted);font-weight:600}
+.st td:last-child,.ev td:last-child{text-align:right;color:var(--muted)}
+.ov{display:grid;grid-template-columns:auto 1fr;gap:22px;align-items:start;
+  margin-top:6px}
+.ov-donut{display:flex;flex-direction:column;align-items:center;gap:2px}
+svg.donut .dn-v{font:700 26px system-ui,sans-serif;fill:var(--ink);
+  text-anchor:middle;dominant-baseline:middle}
+svg.donut .dn-k{font:500 10.5px system-ui,sans-serif;fill:var(--muted);
+  text-anchor:middle;dominant-baseline:middle}
+.split-nums{display:flex;flex-wrap:wrap;gap:14px;margin-top:6px;font-size:12px;
+  color:var(--muted)}
+.split-nums i{width:11px;height:11px;border-radius:3px;display:inline-block;
+  margin-right:5px;vertical-align:-1px}
+.pill{font-size:11px;font-weight:600;padding:1px 8px;border-radius:999px;
+  color:#fff;white-space:nowrap}
+.pill.productive{background:#1f9d55}
+.pill.unproductive{background:#d64545}
+.pill.neutral{background:#9aa1ab}
+.filters .frow{display:flex;flex-wrap:wrap;gap:14px;align-items:center;
+  font-size:12.5px;color:var(--muted)}
+.filters select,.filters input{font:inherit;font-size:12.5px;margin-left:6px;
+  padding:4px 7px;border:1px solid var(--line);border-radius:8px;
+  background:var(--surface2);color:var(--ink)}
+.filters input{width:74px}
+.fhint{font-size:12px;color:var(--muted);margin-top:8px}
+.views{display:flex;gap:6px;margin:14px 0 10px}
+.vbtn{font:inherit;font-size:12.5px;cursor:pointer;padding:6px 14px;
+  border:1px solid var(--line);background:var(--surface);color:var(--muted);
+  border-radius:7px}
+.vbtn.on{background:var(--accent);border-color:var(--accent);
+  color:var(--accent-ink);font-weight:600}
+.who{display:inline-flex;align-items:center;gap:5px;font-size:11px;
+  padding:2px 7px 2px 3px;margin:2px 4px 2px 0;border-radius:999px;
+  white-space:nowrap;border:1px solid var(--line);background:var(--surface2)}
+.who .who-av{width:20px;height:20px;border-radius:50%;object-fit:cover;
+  display:block;flex:none}
+.who .who-av.noav{background:var(--line)}
+.who.productive{border-color:#1f9d55;color:#157a41;background:#f0faf4}
+.who.unproductive{border-color:#d64545;color:#b5302f;background:#fdf1f1}
+td.num{text-align:right;font-variant-numeric:tabular-nums}
+table.sortable th[data-sort]:hover{color:var(--ink)}
+@media(max-width:640px){.ov{grid-template-columns:1fr}}
+tr.seekrow{cursor:pointer}
+tr.seekrow:hover td{background:color-mix(in srgb,var(--accent) 12%,transparent)}
+
+.ppe-dashboard,.ppe-dashboard h2{scroll-margin-top:106px}
+.ppe-dashboard h2{margin-bottom:10px;font-size:20px}
+header.top a[href="#safety"]{color:var(--accent);font-size:13px;font-weight:600}
+.ppe-dashboard .ppe-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(245px,100%),1fr));gap:12px}
+.ppe-dashboard h3{font-size:14px;margin:14px 0 6px}
+.ppe-metric{background:var(--surface2);border:1px solid var(--line);border-radius:10px;padding:10px 14px}
+.ppe-metric h3{margin:0;color:var(--muted)}
+.ppe-primary{font-size:28px;font-weight:700;font-variant-numeric:tabular-nums}
+.ppe-metric dl{margin:8px 0 0;font-size:12px}
+.ppe-metric dl div{display:flex;justify-content:space-between;gap:6px;padding:4px 0;border-top:1px solid var(--line)}
+.ppe-metric dt{color:var(--muted)}
+.ppe-metric dd{margin:0;font-variant-numeric:tabular-nums}
+.ppe-legend{display:flex;flex-wrap:wrap;gap:14px;color:var(--muted);font-size:12px}
+.ppe-legend i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px}
+.ppe-scale{display:flex;justify-content:space-between;margin:8px 0 2px 58px;font-size:11px;color:var(--muted)}
+.ppe-lane{display:grid;grid-template-columns:52px minmax(0,1fr);gap:6px;align-items:center;margin:4px 0;font-size:12px}
+.ppe-bins{display:flex;gap:1px;background:var(--surface2);height:28px;border-radius:4px}
+.ppe-bin{flex:1;min-width:0;border:0;padding:0;display:flex;flex-direction:column;background:transparent}
+button.ppe-bin{cursor:pointer}
+button.ppe-bin:hover,button.ppe-bin:focus-visible{outline:2px solid var(--accent);z-index:1}
+.ppe-table{overflow:auto;max-height:320px}
+.ppe-table thead{position:sticky;top:0;background:var(--surface)}
+.ppe-table td{white-space:nowrap}
+.ppe-filters{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:6px 0 9px;font-size:12px;color:var(--muted)}
+.ppe-filters select{font:inherit;color:var(--ink);background:var(--surface2);border:1px solid var(--line);border-radius:6px;padding:4px 7px;margin-left:3px}
+@media(max-width:640px){.ppe-dashboard,.ppe-dashboard h2{scroll-margin-top:126px}}
+
+</style></head><body>
+<div class="wrap">
+  <header class="top">
+    <h1>Shop-floor activity report</h1>
+    <div class="subline">kul_ch38_20260717150232_20260717161531.mp4 &middot; 5 tracks &middot;
+      fps 18.0</div>
+    <a href="#safety">Safety dashboard</a>
+  </header>
+
+      <div class="player" id="player">
+        <video id="vid" src="stabilized.mp4" controls preload="metadata"></video>
+
+        <div class="srcpick">
+          <button class="srcbtn on" data-src="stabilized.mp4">Stabilized</button>
+          <button class="srcbtn" data-src="annotated.mp4">Raw</button>
+        </div>
+        <div class="playhint" id="playhint">Click any timeline segment, event,
+          or “jump” button below to seek here.</div>
+      </div>
+
+    <section class="card ppe-dashboard" id="safety">
+      <h2>Safety equipment</h2>
+      <div class="ppe-metrics">
+        <div class="ppe-metric">
+          <h3>Helmet</h3>
+          <div class="ppe-primary">59.3%</div>
+          <div class="sub">Worn when verifiable</div>
+          <dl>
+            <div><dt>Coverage</dt><dd>66.9%</dd></div>
+            <div><dt>Missing episodes</dt><dd>1</dd></div>
+            <div><dt>Tracks flagged</dt><dd>1</dd></div>
+            <div><dt>Missing person-time</dt><dd>4.1s</dd></div>
+            <div><dt>Worn person-time</dt><dd>6.0s</dd></div>
+            <div><dt>Unverified person-time</dt><dd>5.0s</dd></div>
+          </dl>
+        </div>
+
+        <div class="ppe-metric">
+          <h3>Vest</h3>
+          <div class="ppe-primary">0.0%</div>
+          <div class="sub">Worn when verifiable</div>
+          <dl>
+            <div><dt>Coverage</dt><dd>55.9%</dd></div>
+            <div><dt>Missing episodes</dt><dd>3</dd></div>
+            <div><dt>Tracks flagged</dt><dd>3</dd></div>
+            <div><dt>Missing person-time</dt><dd>8.4s</dd></div>
+            <div><dt>Worn person-time</dt><dd>0.0s</dd></div>
+            <div><dt>Unverified person-time</dt><dd>6.7s</dd></div>
+          </dl>
+        </div>
+        </div>
+      <p class="sub">Coverage is the share of tracked person-time with a worn or missing
+        observation. Unverified time is excluded from the worn percentage.</p>
+      <h3>Safety timeline</h3>
+      <div class="ppe-legend"><span><i style="background:#34d399"></i>Worn</span><span><i style="background:#fb7185"></i>Missing</span><span><i style="background:#94a3b8"></i>Unverified</span></div>
+
+      <div class="ppe-scale"><span>1:04:39.0</span><span>1:04:44.0</span></div>
+      <div class="ppe-lane"><b>Helmet</b><div class="ppe-bins"><button type="button" class="ppe-bin" data-t="0.000" title="Helmet, 1:04:39.0 to 1:04:40.0, 1.1s worn, 0.1s missing, 2.0s unverified" aria-label="Helmet, 1:04:39.0 to 1:04:40.0, 1.1s worn, 0.1s missing, 2.0s unverified"><span style="flex:34.48278;background:#34d399"></span><span style="flex:3.44827;background:#fb7185"></span><span style="flex:62.06895;background:#94a3b8"></span></button><button type="button" class="ppe-bin" data-t="1.000" title="Helmet, 1:04:40.0 to 1:04:41.0, 1.9s worn, 1.0s missing, 0.3s unverified" aria-label="Helmet, 1:04:40.0 to 1:04:41.0, 1.9s worn, 1.0s missing, 0.3s unverified"><span style="flex:59.64911;background:#34d399"></span><span style="flex:31.57895;background:#fb7185"></span><span style="flex:8.77194;background:#94a3b8"></span></button><button type="button" class="ppe-bin" data-t="2.000" title="Helmet, 1:04:41.0 to 1:04:42.0, 1.0s worn, 1.0s missing, 1.0s unverified" aria-label="Helmet, 1:04:41.0 to 1:04:42.0, 1.0s worn, 1.0s missing, 1.0s unverified"><span style="flex:33.33335;background:#34d399"></span><span style="flex:33.33335;background:#fb7185"></span><span style="flex:33.33330;background:#94a3b8"></span></button><button type="button" class="ppe-bin" data-t="3.000" title="Helmet, 1:04:42.0 to 1:04:43.0, 1.0s worn, 1.0s missing, 0.8s unverified" aria-label="Helmet, 1:04:42.0 to 1:04:43.0, 1.0s worn, 1.0s missing, 0.8s unverified"><span style="flex:36.00001;background:#34d399"></span><span style="flex:36.00001;background:#fb7185"></span><span style="flex:27.99999;background:#94a3b8"></span></button><button type="button" class="ppe-bin" data-t="4.000" title="Helmet, 1:04:43.0 to 1:04:44.0, 1.0s worn, 1.0s missing, 0.9s unverified" aria-label="Helmet, 1:04:43.0 to 1:04:44.0, 1.0s worn, 1.0s missing, 0.9s unverified"><span style="flex:33.96226;background:#34d399"></span><span style="flex:33.96226;background:#fb7185"></span><span style="flex:32.07548;background:#94a3b8"></span></button></div></div><div class="ppe-lane"><b>Vest</b><div class="ppe-bins"><button type="button" class="ppe-bin" data-t="0.000" title="Vest, 1:04:39.0 to 1:04:40.0, 0.0s worn, 1.1s missing, 2.1s unverified" aria-label="Vest, 1:04:39.0 to 1:04:40.0, 0.0s worn, 1.1s missing, 2.1s unverified"><span style="flex:34.48278;background:#fb7185"></span><span style="flex:65.51722;background:#94a3b8"></span></button><button type="button" class="ppe-bin" data-t="1.000" title="Vest, 1:04:40.0 to 1:04:41.0, 0.0s worn, 1.8s missing, 1.3s unverified" aria-label="Vest, 1:04:40.0 to 1:04:41.0, 0.0s worn, 1.8s missing, 1.3s unverified"><span style="flex:57.89474;background:#fb7185"></span><span style="flex:42.10526;background:#94a3b8"></span></button><button type="button" class="ppe-bin" data-t="2.000" title="Vest, 1:04:41.0 to 1:04:42.0, 0.0s worn, 2.0s missing, 1.0s unverified" aria-label="Vest, 1:04:41.0 to 1:04:42.0, 0.0s worn, 2.0s missing, 1.0s unverified"><span style="flex:66.66669;background:#fb7185"></span><span style="flex:33.33331;background:#94a3b8"></span></button><button type="button" class="ppe-bin" data-t="3.000" title="Vest, 1:04:42.0 to 1:04:43.0, 0.0s worn, 2.0s missing, 0.8s unverified" aria-label="Vest, 1:04:42.0 to 1:04:43.0, 0.0s worn, 2.0s missing, 0.8s unverified"><span style="flex:72.00001;background:#fb7185"></span><span style="flex:27.99999;background:#94a3b8"></span></button><button type="button" class="ppe-bin" data-t="4.000" title="Vest, 1:04:43.0 to 1:04:44.0, 0.0s worn, 1.5s missing, 1.4s unverified" aria-label="Vest, 1:04:43.0 to 1:04:44.0, 0.0s worn, 1.5s missing, 1.4s unverified"><span style="flex:50.94337;background:#fb7185"></span><span style="flex:49.05663;background:#94a3b8"></span></button></div></div>
+      <p class="sub">Each column shows the share of tracked person-time in a
+        1s window. Select a column to review the video.</p>
+
+      <h3>Missing-equipment episodes</h3>
+
+          <div class="ppe-filters">
+            <label>Equipment <select id="ppe-gear">
+              <option value="">All</option>
+              <option value="PPE_MISSING_HELMET">Helmet</option>
+              <option value="PPE_MISSING_VEST">Vest</option>
+            </select></label>
+            <label>Track <select id="ppe-track">
+              <option value="">All</option><option value="1">Person 1 (#1)</option><option value="2">Person 2 (#2)</option><option value="3">Person 3 (#3)</option>
+            </select></label>
+            <span id="ppe-count" aria-live="polite">4 episodes</span>
+          </div>
+          <div class="ppe-table"><table><thead><tr><th>Start</th><th>End</th>
+            <th>Observation</th><th>Track</th><th>Duration</th></tr></thead>
+            <tbody><tr data-gear="PPE_MISSING_VEST" data-track="2"><td><button type="button" class="chip" data-t="0.444">1:04:39.4</button></td><td>1:04:44.0</td><td>Vest missing</td><td>Person 2 (#2)</td><td>4.6s</td></tr><tr data-gear="PPE_MISSING_VEST" data-track="3"><td><button type="button" class="chip" data-t="0.444">1:04:39.4</button></td><td>1:04:40.8</td><td>Vest missing</td><td>Person 3 (#3)</td><td>1.4s</td></tr><tr data-gear="PPE_MISSING_HELMET" data-track="1"><td><button type="button" class="chip" data-t="0.889">1:04:39.9</button></td><td>1:04:44.0</td><td>Helmet missing</td><td>Person 1 (#1)</td><td>4.1s</td></tr><tr data-gear="PPE_MISSING_VEST" data-track="1"><td><button type="button" class="chip" data-t="2.000">1:04:41.0</button></td><td>1:04:43.5</td><td>Vest missing</td><td>Person 1 (#1)</td><td>2.5s</td></tr></tbody></table></div>
+
+<script>
+(() => {
+  const gear = document.getElementById('ppe-gear');
+  const track = document.getElementById('ppe-track');
+  const rows = [...document.querySelectorAll('#safety .ppe-table tbody tr')];
+  const count = document.getElementById('ppe-count');
+  const filter = () => {
+    let visible = 0;
+    for (const row of rows) {
+      row.hidden = (gear.value && row.dataset.gear !== gear.value)
+                || (track.value && row.dataset.track !== track.value);
+      if (!row.hidden) visible += 1;
+    }
+    count.textContent = visible + ' of ' + rows.length + ' episodes';
+  };
+  gear.addEventListener('change', filter);
+  track.addEventListener('change', filter);
+})();
+</script>
+
+
+    </section>
+
+  <div class="stats"><div class="stat"><div class="stat-v">66%</div><div class="stat-k">Productive</div><div class="stat-s">of judged person-time</div></div><div class="stat"><div class="stat-v">0:00:05</div><div class="stat-k">Unproductive</div><div class="stat-s">flagged for review</div></div><div class="stat"><div class="stat-v">5</div><div class="stat-k">Tracks</div><div class="stat-s">distinct visual tracks</div></div><div class="stat"><div class="stat-v">0:00:15</div><div class="stat-k">Observed</div><div class="stat-s">total person-time</div></div><div class="stat"><div class="stat-v">9%</div><div class="stat-k">Understaffed</div><div class="stat-s">below 3 people</div></div></div>
+  <div class="legend"><span class="lg"><i style="background:#00c800"></i>WORKING</span><span class="lg"><i style="background:#ffa500"></i>WAITING</span><span class="lg"><i style="background:#00aaff"></i>TRANSIT</span></div>
+
+  <p class="note"><b>Observed behaviour only — advisory, not a productivity or
+  employee verdict.</b> Track IDs are temporary visual tracks (an ID can switch
+  when people cross, hide, or leave frame), which is why each card shows a
+  snapshot. States are smoothed to remove momentary flicker.</p>
+
+    <section class="card" id="overview">
+      <h2>Whole-floor summary</h2>
+      <div class="ov">
+        <div class="ov-donut">
+          <svg class="donut" viewBox="0 0 132 132" width="132" height="132" role="img"><circle cx="66.0" cy="66.0" r="57.50" fill="none" stroke="#1f9d55" stroke-width="17" stroke-dasharray="237.76 123.53" stroke-dashoffset="-0.00" transform="rotate(-90 66.0 66.0)"><title>Productive 0:00:10</title></circle><circle cx="66.0" cy="66.0" r="57.50" fill="none" stroke="#d64545" stroke-width="17" stroke-dasharray="123.53 237.76" stroke-dashoffset="-237.76" transform="rotate(-90 66.0 66.0)"><title>Unproductive 0:00:05</title></circle><text x="66.0" y="66.0" class="dn-v">66%</text><text x="66.0" y="81.0" class="dn-k">productive</text></svg>
+          <div class="legend"><span class="lg"><i style="background:#1f9d55"></i>Productive</span><span class="lg"><i style="background:#d64545"></i>Unproductive</span><span class="lg"><i style="background:#9aa1ab"></i>Neutral</span></div>
+        </div>
+        <div class="ov-tbl">
+          <div class="lbl">Every label, and how it counts</div>
+          <table class="st"><thead><tr><th>label</th><th>counts as</th>
+            <th>time</th></tr></thead><tbody><tr><td><i style="background:#00aaff"></i>TRANSIT</td><td><span class="pill productive">Productive</span></td><td>0:00:09</td></tr><tr><td><i style="background:#ffa500"></i>WAITING</td><td><span class="pill unproductive">Unproductive</span></td><td>0:00:05</td></tr><tr><td><i style="background:#00c800"></i>WORKING</td><td><span class="pill productive">Productive</span></td><td>0:00:01</td></tr></tbody></table>
+        </div>
+      </div>
+      <div class="lbl">All states by time</div>
+      <svg viewBox="0 0 760 26" width="100%" height="26" preserveAspectRatio="none" class="bd"><rect x="0.0" y="0" width="52.1" height="26" fill="#00c800"><title>WORKING 1.1s</title></rect><rect x="53.1" y="0" width="258.9" height="26" fill="#ffa500"><title>WAITING 5.2s</title></rect><rect x="312.9" y="0" width="446.1" height="26" fill="#00aaff"><title>TRANSIT 8.9s</title></rect></svg>
+    </section>
+
+    <section class="card scene" id="scene">
+      <div class="hd"><div class="meta">
+        <div class="tag">WHOLE-FLOOR</div>
+        <h2>Staffing</h2>
+        <div class="kpi"><b>9%</b><span>of time understaffed
+          (fewer than 3 people)</span></div>
+        <div class="sub">staffed 0:00:05 &middot;
+          understaffed 0:00:00 &middot;
+          2 understaffed span(s)</div>
+      </div></div>
+      <div class="lbl">Headcount over time — raw vs smoothed, click to seek</div><svg viewBox="0 0 760 150" width="100%" height="150" preserveAspectRatio="none" class="hc" role="img"><rect x="322.0" y="10" width="56.8" height="136" class="hc-under"/><rect x="516.7" y="10" width="8.1" height="136" class="hc-under"/><line x1="30" y1="146.0" x2="752" y2="146.0" class="hc-grid"/><text x="25" y="149.0" class="hc-yl">0</text><line x1="30" y1="118.8" x2="752" y2="118.8" class="hc-grid"/><text x="25" y="121.8" class="hc-yl">1</text><line x1="30" y1="91.6" x2="752" y2="91.6" class="hc-grid"/><text x="25" y="94.6" class="hc-yl">2</text><line x1="30" y1="64.4" x2="752" y2="64.4" class="hc-grid"/><text x="25" y="67.4" class="hc-yl">3</text><line x1="30" y1="37.2" x2="752" y2="37.2" class="hc-grid"/><text x="25" y="40.2" class="hc-yl">4</text><line x1="30" y1="64.4" x2="752" y2="64.4" class="hc-thr"/><text x="752" y="61.4" text-anchor="end" class="hc-thrl">expected 3</text><polyline points="30.0,37.2 38.1,64.4 46.2,64.4 54.3,37.2 62.4,64.4 70.6,64.4 78.7,64.4 86.8,64.4 94.9,64.4 103.0,37.2 111.1,64.4 119.2,64.4 127.3,37.2 135.5,64.4 143.6,64.4 151.7,64.4 159.8,64.4 167.9,64.4 176.0,64.4 184.1,64.4 192.2,64.4 200.4,37.2 208.5,64.4 216.6,64.4 224.7,37.2 232.8,64.4 240.9,64.4 249.0,37.2 257.1,64.4 265.3,64.4 273.4,37.2 281.5,64.4 289.6,64.4 297.7,37.2 305.8,91.6 313.9,91.6 322.0,37.2 330.2,91.6 338.3,91.6 346.4,37.2 354.5,91.6 362.6,91.6 370.7,37.2 378.8,91.6 386.9,91.6 395.1,37.2 403.2,64.4 411.3,64.4 419.4,37.2 427.5,64.4 435.6,64.4 443.7,37.2 451.8,64.4 460.0,64.4 468.1,37.2 476.2,64.4 484.3,91.6 492.4,37.2 500.5,91.6 508.6,91.6 516.7,37.2 524.9,91.6 533.0,64.4 541.1,37.2 549.2,91.6 557.3,64.4 565.4,64.4 573.5,91.6 581.6,91.6 589.8,64.4 597.9,91.6 606.0,64.4 614.1,64.4 622.2,64.4 630.3,64.4 638.4,64.4 646.5,64.4 654.7,64.4 662.8,64.4 670.9,64.4 679.0,64.4 687.1,64.4 695.2,91.6 703.3,64.4 711.4,64.4 719.6,64.4 727.7,64.4 735.8,64.4 743.9,64.4 752.0,64.4" class="hc-raw"/><polyline points="30.0,64.4 38.1,64.4 46.2,64.4 54.3,64.4 62.4,64.4 70.6,64.4 78.7,64.4 86.8,64.4 94.9,64.4 103.0,64.4 111.1,64.4 119.2,64.4 127.3,64.4 135.5,64.4 143.6,64.4 151.7,64.4 159.8,64.4 167.9,64.4 176.0,64.4 184.1,64.4 192.2,64.4 200.4,64.4 208.5,64.4 216.6,64.4 224.7,64.4 232.8,64.4 240.9,64.4 249.0,64.4 257.1,64.4 265.3,64.4 273.4,64.4 281.5,64.4 289.6,64.4 297.7,64.4 305.8,64.4 313.9,64.4 322.0,91.6 330.2,91.6 338.3,91.6 346.4,91.6 354.5,91.6 362.6,91.6 370.7,91.6 378.8,64.4 386.9,64.4 395.1,64.4 403.2,64.4 411.3,64.4 419.4,64.4 427.5,64.4 435.6,64.4 443.7,64.4 451.8,64.4 460.0,64.4 468.1,64.4 476.2,64.4 484.3,64.4 492.4,64.4 500.5,64.4 508.6,64.4 516.7,91.6 524.9,64.4 533.0,64.4 541.1,64.4 549.2,64.4 557.3,64.4 565.4,64.4 573.5,64.4 581.6,64.4 589.8,64.4 597.9,64.4 606.0,64.4 614.1,64.4 622.2,64.4 630.3,64.4 638.4,64.4 646.5,64.4 654.7,64.4 662.8,64.4 670.9,64.4 679.0,64.4 687.1,64.4 695.2,64.4 703.3,64.4 711.4,64.4 719.6,64.4 727.7,64.4 735.8,64.4 743.9,64.4 752.0,64.4" class="hc-smooth"/><rect class="hc-seek" x="30.0" y="10" width="8.1" height="136" fill="transparent" data-t="0.00"><title>1:04:39 — raw 4, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="38.1" y="10" width="8.1" height="136" fill="transparent" data-t="0.06"><title>1:04:39 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="46.2" y="10" width="8.1" height="136" fill="transparent" data-t="0.11"><title>1:04:39 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="54.3" y="10" width="8.1" height="136" fill="transparent" data-t="0.17"><title>1:04:39 — raw 4, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="62.4" y="10" width="8.1" height="136" fill="transparent" data-t="0.22"><title>1:04:39 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="70.6" y="10" width="8.1" height="136" fill="transparent" data-t="0.28"><title>1:04:39 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="78.7" y="10" width="8.1" height="136" fill="transparent" data-t="0.33"><title>1:04:39 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="86.8" y="10" width="8.1" height="136" fill="transparent" data-t="0.39"><title>1:04:39 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="94.9" y="10" width="8.1" height="136" fill="transparent" data-t="0.44"><title>1:04:39 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="103.0" y="10" width="8.1" height="136" fill="transparent" data-t="0.50"><title>1:04:39 — raw 4, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="111.1" y="10" width="8.1" height="136" fill="transparent" data-t="0.56"><title>1:04:40 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="119.2" y="10" width="8.1" height="136" fill="transparent" data-t="0.61"><title>1:04:40 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="127.3" y="10" width="8.1" height="136" fill="transparent" data-t="0.67"><title>1:04:40 — raw 4, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="135.5" y="10" width="8.1" height="136" fill="transparent" data-t="0.72"><title>1:04:40 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="143.6" y="10" width="8.1" height="136" fill="transparent" data-t="0.78"><title>1:04:40 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="151.7" y="10" width="8.1" height="136" fill="transparent" data-t="0.83"><title>1:04:40 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="159.8" y="10" width="8.1" height="136" fill="transparent" data-t="0.89"><title>1:04:40 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="167.9" y="10" width="8.1" height="136" fill="transparent" data-t="0.94"><title>1:04:40 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="176.0" y="10" width="8.1" height="136" fill="transparent" data-t="1.00"><title>1:04:40 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="184.1" y="10" width="8.1" height="136" fill="transparent" data-t="1.06"><title>1:04:40 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="192.2" y="10" width="8.1" height="136" fill="transparent" data-t="1.11"><title>1:04:40 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="200.4" y="10" width="8.1" height="136" fill="transparent" data-t="1.17"><title>1:04:40 — raw 4, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="208.5" y="10" width="8.1" height="136" fill="transparent" data-t="1.22"><title>1:04:40 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="216.6" y="10" width="8.1" height="136" fill="transparent" data-t="1.28"><title>1:04:40 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="224.7" y="10" width="8.1" height="136" fill="transparent" data-t="1.33"><title>1:04:40 — raw 4, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="232.8" y="10" width="8.1" height="136" fill="transparent" data-t="1.39"><title>1:04:40 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="240.9" y="10" width="8.1" height="136" fill="transparent" data-t="1.44"><title>1:04:40 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="249.0" y="10" width="8.1" height="136" fill="transparent" data-t="1.50"><title>1:04:40 — raw 4, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="257.1" y="10" width="8.1" height="136" fill="transparent" data-t="1.56"><title>1:04:41 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="265.3" y="10" width="8.1" height="136" fill="transparent" data-t="1.61"><title>1:04:41 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="273.4" y="10" width="8.1" height="136" fill="transparent" data-t="1.67"><title>1:04:41 — raw 4, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="281.5" y="10" width="8.1" height="136" fill="transparent" data-t="1.72"><title>1:04:41 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="289.6" y="10" width="8.1" height="136" fill="transparent" data-t="1.78"><title>1:04:41 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="297.7" y="10" width="8.1" height="136" fill="transparent" data-t="1.83"><title>1:04:41 — raw 4, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="305.8" y="10" width="8.1" height="136" fill="transparent" data-t="1.89"><title>1:04:41 — raw 2, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="313.9" y="10" width="8.1" height="136" fill="transparent" data-t="1.94"><title>1:04:41 — raw 2, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="322.0" y="10" width="8.1" height="136" fill="transparent" data-t="2.00"><title>1:04:41 — raw 4, smoothed 2 — click to seek</title></rect><rect class="hc-seek" x="330.2" y="10" width="8.1" height="136" fill="transparent" data-t="2.06"><title>1:04:41 — raw 2, smoothed 2 — click to seek</title></rect><rect class="hc-seek" x="338.3" y="10" width="8.1" height="136" fill="transparent" data-t="2.11"><title>1:04:41 — raw 2, smoothed 2 — click to seek</title></rect><rect class="hc-seek" x="346.4" y="10" width="8.1" height="136" fill="transparent" data-t="2.17"><title>1:04:41 — raw 4, smoothed 2 — click to seek</title></rect><rect class="hc-seek" x="354.5" y="10" width="8.1" height="136" fill="transparent" data-t="2.22"><title>1:04:41 — raw 2, smoothed 2 — click to seek</title></rect><rect class="hc-seek" x="362.6" y="10" width="8.1" height="136" fill="transparent" data-t="2.28"><title>1:04:41 — raw 2, smoothed 2 — click to seek</title></rect><rect class="hc-seek" x="370.7" y="10" width="8.1" height="136" fill="transparent" data-t="2.33"><title>1:04:41 — raw 4, smoothed 2 — click to seek</title></rect><rect class="hc-seek" x="378.8" y="10" width="8.1" height="136" fill="transparent" data-t="2.39"><title>1:04:41 — raw 2, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="386.9" y="10" width="8.1" height="136" fill="transparent" data-t="2.44"><title>1:04:41 — raw 2, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="395.1" y="10" width="8.1" height="136" fill="transparent" data-t="2.50"><title>1:04:41 — raw 4, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="403.2" y="10" width="8.1" height="136" fill="transparent" data-t="2.56"><title>1:04:42 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="411.3" y="10" width="8.1" height="136" fill="transparent" data-t="2.61"><title>1:04:42 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="419.4" y="10" width="8.1" height="136" fill="transparent" data-t="2.67"><title>1:04:42 — raw 4, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="427.5" y="10" width="8.1" height="136" fill="transparent" data-t="2.72"><title>1:04:42 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="435.6" y="10" width="8.1" height="136" fill="transparent" data-t="2.78"><title>1:04:42 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="443.7" y="10" width="8.1" height="136" fill="transparent" data-t="2.83"><title>1:04:42 — raw 4, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="451.8" y="10" width="8.1" height="136" fill="transparent" data-t="2.89"><title>1:04:42 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="460.0" y="10" width="8.1" height="136" fill="transparent" data-t="2.94"><title>1:04:42 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="468.1" y="10" width="8.1" height="136" fill="transparent" data-t="3.00"><title>1:04:42 — raw 4, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="476.2" y="10" width="8.1" height="136" fill="transparent" data-t="3.06"><title>1:04:42 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="484.3" y="10" width="8.1" height="136" fill="transparent" data-t="3.11"><title>1:04:42 — raw 2, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="492.4" y="10" width="8.1" height="136" fill="transparent" data-t="3.17"><title>1:04:42 — raw 4, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="500.5" y="10" width="8.1" height="136" fill="transparent" data-t="3.22"><title>1:04:42 — raw 2, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="508.6" y="10" width="8.1" height="136" fill="transparent" data-t="3.28"><title>1:04:42 — raw 2, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="516.7" y="10" width="8.1" height="136" fill="transparent" data-t="3.33"><title>1:04:42 — raw 4, smoothed 2 — click to seek</title></rect><rect class="hc-seek" x="524.9" y="10" width="8.1" height="136" fill="transparent" data-t="3.39"><title>1:04:42 — raw 2, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="533.0" y="10" width="8.1" height="136" fill="transparent" data-t="3.44"><title>1:04:42 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="541.1" y="10" width="8.1" height="136" fill="transparent" data-t="3.50"><title>1:04:42 — raw 4, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="549.2" y="10" width="8.1" height="136" fill="transparent" data-t="3.56"><title>1:04:43 — raw 2, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="557.3" y="10" width="8.1" height="136" fill="transparent" data-t="3.61"><title>1:04:43 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="565.4" y="10" width="8.1" height="136" fill="transparent" data-t="3.67"><title>1:04:43 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="573.5" y="10" width="8.1" height="136" fill="transparent" data-t="3.72"><title>1:04:43 — raw 2, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="581.6" y="10" width="8.1" height="136" fill="transparent" data-t="3.78"><title>1:04:43 — raw 2, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="589.8" y="10" width="8.1" height="136" fill="transparent" data-t="3.83"><title>1:04:43 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="597.9" y="10" width="8.1" height="136" fill="transparent" data-t="3.89"><title>1:04:43 — raw 2, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="606.0" y="10" width="8.1" height="136" fill="transparent" data-t="3.94"><title>1:04:43 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="614.1" y="10" width="8.1" height="136" fill="transparent" data-t="4.00"><title>1:04:43 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="622.2" y="10" width="8.1" height="136" fill="transparent" data-t="4.06"><title>1:04:43 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="630.3" y="10" width="8.1" height="136" fill="transparent" data-t="4.11"><title>1:04:43 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="638.4" y="10" width="8.1" height="136" fill="transparent" data-t="4.17"><title>1:04:43 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="646.5" y="10" width="8.1" height="136" fill="transparent" data-t="4.22"><title>1:04:43 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="654.7" y="10" width="8.1" height="136" fill="transparent" data-t="4.28"><title>1:04:43 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="662.8" y="10" width="8.1" height="136" fill="transparent" data-t="4.33"><title>1:04:43 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="670.9" y="10" width="8.1" height="136" fill="transparent" data-t="4.39"><title>1:04:43 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="679.0" y="10" width="8.1" height="136" fill="transparent" data-t="4.44"><title>1:04:43 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="687.1" y="10" width="8.1" height="136" fill="transparent" data-t="4.50"><title>1:04:43 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="695.2" y="10" width="8.1" height="136" fill="transparent" data-t="4.56"><title>1:04:44 — raw 2, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="703.3" y="10" width="8.1" height="136" fill="transparent" data-t="4.61"><title>1:04:44 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="711.4" y="10" width="8.1" height="136" fill="transparent" data-t="4.67"><title>1:04:44 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="719.6" y="10" width="8.1" height="136" fill="transparent" data-t="4.72"><title>1:04:44 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="727.7" y="10" width="8.1" height="136" fill="transparent" data-t="4.78"><title>1:04:44 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="735.8" y="10" width="8.1" height="136" fill="transparent" data-t="4.83"><title>1:04:44 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="743.9" y="10" width="8.1" height="136" fill="transparent" data-t="4.89"><title>1:04:44 — raw 3, smoothed 3 — click to seek</title></rect><rect class="hc-seek" x="752.0" y="10" width="1.0" height="136" fill="transparent" data-t="4.94"><title>1:04:44 — raw 3, smoothed 3 — click to seek</title></rect></svg><svg viewBox="0 0 760 18" width="100%" height="18" preserveAspectRatio="none" role="img" class="axis" aria-hidden="true"><line x1="1.0" y1="0" x2="1.0" y2="5" class="ax-tk"/><text x="1.0" y="15" text-anchor="start" class="ax-lb">16:07:11</text><line x1="153.8" y1="0" x2="153.8" y2="5" class="ax-tk"/><text x="153.8" y="15" text-anchor="middle" class="ax-lb">16:07:12</text><line x1="307.5" y1="0" x2="307.5" y2="5" class="ax-tk"/><text x="307.5" y="15" text-anchor="middle" class="ax-lb">16:07:13</text><line x1="461.2" y1="0" x2="461.2" y2="5" class="ax-tk"/><text x="461.2" y="15" text-anchor="middle" class="ax-lb">16:07:14</text><line x1="614.9" y1="0" x2="614.9" y2="5" class="ax-tk"/><text x="614.9" y="15" text-anchor="middle" class="ax-lb">16:07:15</text></svg><div class="legend"><span class="lg"><i class="hc-key raw"></i>raw</span><span class="lg"><i class="hc-key smooth"></i>smoothed</span><span class="lg"><i class="hc-key thr"></i>expected staffing</span><span class="lg"><i class="hc-key under"></i>understaffed</span></div>
+      <div class="lbl">Staffing timeline (smoothed) — click to seek</div>
+      <svg viewBox="0 0 760 34" width="100%" height="34" preserveAspectRatio="none" role="img" class="tl"><rect class="seg" x="0.0" y="0" width="307.4" height="34" fill="#00c800" data-t="0.00"><title>STAFFED — click to seek to 3879s</title></rect><rect class="seg" x="307.4" y="0" width="59.8" height="34" fill="#ff0000" data-t="2.00"><title>UNDERSTAFFED — click to seek to 3881s</title></rect><rect class="seg" x="367.2" y="0" width="145.2" height="34" fill="#00c800" data-t="2.39"><title>STAFFED — click to seek to 3881s</title></rect><rect class="seg" x="512.4" y="0" width="8.5" height="34" fill="#ff0000" data-t="3.33"><title>UNDERSTAFFED — click to seek to 3882s</title></rect><rect class="seg" x="520.9" y="0" width="247.6" height="34" fill="#00c800" data-t="3.39"><title>STAFFED — click to seek to 3882s</title></rect></svg>
+      <svg viewBox="0 0 760 18" width="100%" height="18" preserveAspectRatio="none" role="img" class="axis" aria-hidden="true"><line x1="1.0" y1="0" x2="1.0" y2="5" class="ax-tk"/><text x="1.0" y="15" text-anchor="start" class="ax-lb">16:07:11</text><line x1="153.8" y1="0" x2="153.8" y2="5" class="ax-tk"/><text x="153.8" y="15" text-anchor="middle" class="ax-lb">16:07:12</text><line x1="307.5" y1="0" x2="307.5" y2="5" class="ax-tk"/><text x="307.5" y="15" text-anchor="middle" class="ax-lb">16:07:13</text><line x1="461.2" y1="0" x2="461.2" y2="5" class="ax-tk"/><text x="461.2" y="15" text-anchor="middle" class="ax-lb">16:07:14</text><line x1="614.9" y1="0" x2="614.9" y2="5" class="ax-tk"/><text x="614.9" y="15" text-anchor="middle" class="ax-lb">16:07:15</text></svg>
+      <div class="legend"><span class="lg"><i style="background:#00c800"></i>STAFFED</span><span class="lg"><i style="background:#ff0000"></i>UNDERSTAFFED</span></div>
+      <div class="lbl">Understaffed spans — click to jump</div><div class="chips"><button class="chip" data-t="2.00">1:04:41 · 0s</button><button class="chip" data-t="3.33">1:04:42 · 0s</button></div>
+    </section>
+
+    <div class="views">
+      <button class="vbtn on" data-view="people">By person</button>
+      <button class="vbtn" data-view="time">By time</button>
+    </div>
+
+    <section class="card" id="bytime" hidden>
+      <h2>By moment in time</h2>
+      <div class="sub">Each row is a 5s slice — who was productive,
+        who wasn't, and what they were doing. Click a row to seek there.</div>
+      <table class="ev sortable"><thead><tr>
+        <th data-sort="text">time</th><th data-sort="num">productive</th>
+        <th>split</th><th>doing productive work</th>
+        <th>flagged for review</th></tr></thead>
+      <tbody><tr class="seekrow" data-t="0.00" data-pct="68.9"><td>1:04:35</td><td class="num">69%</td><td><svg viewBox="0 0 180 12" width="100%" height="12" preserveAspectRatio="none" class="bd"><rect x="0.0" y="0" width="122.9" height="12" fill="#1f9d55"><title>Productive 0:00:02</title></rect><rect x="123.9" y="0" width="55.1" height="12" fill="#d64545"><title>Unproductive 0:00:01</title></rect></svg></td><td><span class="who productive"><img class="who-av" src="data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAUDBAQEAwUEBAQFBQUGBwwIBwcHBw8LCwkMEQ8SEhEPERETFhwXExQaFRERGCEYGh0dHx8fExciJCIeJBweHx7/2wBDAQUFBQcGBw4ICA4eFBEUHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh7/wAARCAAoABIDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwBbjTtRtoIYYbohobhrhHEasQ7RmP8A9BLY7fMe/Neu/BbUrufwDfaJ4j8OXc9vmed7yHDC8RiW+QBlcMGyi7B8vlj7oCk8FDBfzapYLBC8X2i7giu1ikeV2V2WPdF8mAq72LFsAY5GGG73S0vrHSLa4t4IoIbe3nbIhiWJSxUMx4OD8xbJ4weMZGT00qc6q0OTE4qNBpWPllvGWoWzG2ubfxBDPF8ksf8AbTRbGHBGwP8ALg/w9ulFet3nh/4Z393NfalcaP8AbriRpbncBIfMY5bLBSGOSeQTn1orTlSLWITV7MzLfWF0GKXWliMs9mFaCEh1R5WO0KZArLGShkxuBzg4B7aGv+O7HVNGks9NvmnnuLFJDbfZWjuVcykMJZN+wfIrKQCS27KnbzXNeLLWJNPeONIowqSABU/1imNg0YHT5gcYPH06jnPBKape22o3smoeYJhGsDMm1gy7zuYc8FZEHOeh9sa0Eo4J1OtyK1GM8RG44xcndaT5746UVtQWipBGslrqDOFAYmbqcc/xn+Zork5zr0JPFKXOr2UyWcc0YaMmOQ7fndlOzHXbjDZLDH3Rg5q94X0yDT7RbZY1Xb984wWPTJBJOcAdzRRSr1ZKlGkttx04JzcnuaxhjBIwfyooorkubWP/2Q==" alt=""><span class="who-tx">Person 2 · TRANSIT</span></span><span class="who productive"><img class="who-av" src="data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAUDBAQEAwUEBAQFBQUGBwwIBwcHBw8LCwkMEQ8SEhEPERETFhwXExQaFRERGCEYGh0dHx8fExciJCIeJBweHx7/2wBDAQUFBQcGBw4ICA4eFBEUHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh7/wAARCAAoABMDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD17wxNp2geOZdO0+G4s2fA8lLJIw0ShjHI8gTzZFKofmZmywOW+Zqh8f8AiTTl8bQRSfaftf2d7S4l8nzFhjddwZcuoDKSPmxjLjqUKjlte1fw/DYT6tGIrM6y0D2c3meTNttmjDsxypaPzt22Q5Ys2QeVKcvqcjRLeMiyPext5LpIoMwfcEK/MclweueTxnkYp4XIJ5hmsMY8Q4wpxtyLZvW7euuj7bpdj5viDOq2VYVQjT5pT0Tvt2urfqeyeH9G0DUNEsrybXZbmSWFSZILRo0PGMbVdhkYwcMQSCc80V4xZ+KbKG0htrLS2mjt41geQWQl3SoNsh3OVYneGzxgHgFgAxK7aijGbim9H5HrYdVqlKM5ct2k9329C3a6Zczgw3tlDaTKhSI291HMoi8xtoUJlI3zuZlGeXDH52YmvcyWEepR6XMZ47p7WR2UAFWCMqsD0IPzKB+PQ4r2E3VnF9kjMVvftO0QlNs5Rm8wsXdvlYb1OMjvk8rjFeIa5Nb6V431WznjkZjPcQ2c1xIQyB7kh2xjgExPtXJwCvJORWuEqVMLUbh1OTMsDQzKnGNdX5XfsdBH4G0XU4INQu7eaaaeGN2ZrG1YjKj5cvGzEAcAk9B26Arv9AvdF/sHThNPeROtpEpVbfeOEAznI69enfv1orxKuJqObd1ue1SpQhBRS0SGeGPD9xolib3V/tklzGrXAhjUvGVkAcKn3i7DD9GCksQBwDXmUWqrdaxrdrqfh7QJtcub68lS9ubGTzbcOzKIQkifeRskMJBnC/Jzvoor0q0nJJs5qSV7HW6doczWEDvYuGaMMd9uxbkd+OtFFFeK9Weknof/2Q==" alt=""><span class="who-tx">Person 3 · TRANSIT</span></span><span class="who productive"><img class="who-av" src="data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAUDBAQEAwUEBAQFBQUGBwwIBwcHBw8LCwkMEQ8SEhEPERETFhwXExQaFRERGCEYGh0dHx8fExciJCIeJBweHx7/2wBDAQUFBQcGBw4ICA4eFBEUHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh7/wAARCAAoAAwDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDlvAX9p6JqDeItQsJrq7v4I5/tHiCwjljZQm2Rg0y+eMLlN0ThTgE5XbXnut+AdVfVrpBoDhIZnjjLafPAGUMcFUOSFx05b6mu10C+vdf8I3VjrfiS4tpGs5o7azurN5bYSLGczMypLIXTzJn2xxc5G5yBxg674p8SPHp0PhLWdLu4oLNVv7q70iBjPds7yOyG4i80oA6ICwX7nAAxTozqOpJP7iK0HGKcfzH+I7t7LXbaxsLoRafJaR3jxRSlFdnknxvIyf8AV7EIzg4BIzU1xeWsF9eCbTysb3DvbgRuq+UT8mBkcEc/jVv4rPC0fht4dOaxW8tbm5h3RLHmDeiRoqqxwiFJAN2DhvxOjpuv+JrTSdPh0vw7pM9qLKDZLPMpZ/3S8/60Y/xye9djceVPqc+7scp40LXH2aa2me7upRdxXUkIMjNqY8sTgYA37mETKwyWDdSQSfcUt4bRpILGC7S1DnyUa4eUKnRQCWOAABgDgdhRRXDim+WNjoirH//Z" alt=""><span class="who-tx">Person 4 · WORKING</span></span></td><td><span class="who unproductive"><img class="who-av" src="data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAUDBAQEAwUEBAQFBQUGBwwIBwcHBw8LCwkMEQ8SEhEPERETFhwXExQaFRERGCEYGh0dHx8fExciJCIeJBweHx7/2wBDAQUFBQcGBw4ICA4eFBEUHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh7/wAARCAAoABMDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD6Z8XeKNCt4Xe6ufMtraYwSILUy5myoAAI7bsE9MuBnJxXkU0nijVPi6fFmmQ6lc6Np6l7bT3hlS3aIW5jOwD5JTudm28EMCBkgVz2jajpV5eRW2mLHbG91BBFpuwSJLIQSJlcDIIwC42n5URwTtYj3jRL6zhgGn2cMgMDbCPLKhjnJwT15JB77gc85rroUal22jmzHE0KUIqGre/keYaprXiS81Ge5VbyHe5zGj7AjDgrtzkEEEEHnOc80VL4p8c+Ff7fuvtuqeGLa4BUPFe6gkc6fKOHUuCpx/CQCOhAoq5Np20IpxvFPX7zwzw9q8HhvxtpupXIurwR3TzG2t2SKNN8TRl0RVVMqhGF6tnqoyy+ya38UfC114Y1q303VZ7q/NkIxFHFOBltqeYJ3jUkru3EFm4UAEYGPEvFtoBqkENvGeVEYTeWbIwM/McnP17cAmk+GzxWNje6xdW9lapMUj80Ikfzlj8pbP8AFmMAHrgA5IJrtjaNDmZhUpKpVXkWtL8EzX2nw3en6FHfWsi5iuFsZpA46ZDI4U+mQPrk5NFdUtpeuNzXVxuyQwhGUBBwQMA9DwfcGiuL2iOrll2OZi0nX73UZb+yKRzROqxPLlw6YI81Sq7W6ZIXIDEr1VgO98J+GhpOkx20ko8wfM5jUYZj15IyR2BIzgCiiuXF4iaXKttDopU43ub4SNeAWXk8CQj9M0UUV53PLudNkf/Z" alt=""><span class="who-tx">Person 1 · WAITING</span></span></td></tr><tr class="seekrow" data-t="1.00" data-pct="64.9"><td>1:04:40</td><td class="num">65%</td><td><svg viewBox="0 0 180 12" width="100%" height="12" preserveAspectRatio="none" class="bd"><rect x="0.0" y="0" width="115.9" height="12" fill="#1f9d55"><title>Productive 0:00:08</title></rect><rect x="116.9" y="0" width="62.1" height="12" fill="#d64545"><title>Unproductive 0:00:04</title></rect></svg></td><td><span class="who productive"><img class="who-av" src="data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAUDBAQEAwUEBAQFBQUGBwwIBwcHBw8LCwkMEQ8SEhEPERETFhwXExQaFRERGCEYGh0dHx8fExciJCIeJBweHx7/2wBDAQUFBQcGBw4ICA4eFBEUHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh7/wAARCAAoABIDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwBbjTtRtoIYYbohobhrhHEasQ7RmP8A9BLY7fMe/Neu/BbUrufwDfaJ4j8OXc9vmed7yHDC8RiW+QBlcMGyi7B8vlj7oCk8FDBfzapYLBC8X2i7giu1ikeV2V2WPdF8mAq72LFsAY5GGG73S0vrHSLa4t4IoIbe3nbIhiWJSxUMx4OD8xbJ4weMZGT00qc6q0OTE4qNBpWPllvGWoWzG2ubfxBDPF8ksf8AbTRbGHBGwP8ALg/w9ulFet3nh/4Z393NfalcaP8AbriRpbncBIfMY5bLBSGOSeQTn1orTlSLWITV7MzLfWF0GKXWliMs9mFaCEh1R5WO0KZArLGShkxuBzg4B7aGv+O7HVNGks9NvmnnuLFJDbfZWjuVcykMJZN+wfIrKQCS27KnbzXNeLLWJNPeONIowqSABU/1imNg0YHT5gcYPH06jnPBKape22o3smoeYJhGsDMm1gy7zuYc8FZEHOeh9sa0Eo4J1OtyK1GM8RG44xcndaT5746UVtQWipBGslrqDOFAYmbqcc/xn+Zork5zr0JPFKXOr2UyWcc0YaMmOQ7fndlOzHXbjDZLDH3Rg5q94X0yDT7RbZY1Xb984wWPTJBJOcAdzRRSr1ZKlGkttx04JzcnuaxhjBIwfyooorkubWP/2Q==" alt=""><span class="who-tx">Person 2 · TRANSIT</span></span><span class="who productive"><img class="who-av" src="data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAUDBAQEAwUEBAQFBQUGBwwIBwcHBw8LCwkMEQ8SEhEPERETFhwXExQaFRERGCEYGh0dHx8fExciJCIeJBweHx7/2wBDAQUFBQcGBw4ICA4eFBEUHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh7/wAARCAAoABMDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD17wxNp2geOZdO0+G4s2fA8lLJIw0ShjHI8gTzZFKofmZmywOW+Zqh8f8AiTTl8bQRSfaftf2d7S4l8nzFhjddwZcuoDKSPmxjLjqUKjlte1fw/DYT6tGIrM6y0D2c3meTNttmjDsxypaPzt22Q5Ys2QeVKcvqcjRLeMiyPext5LpIoMwfcEK/MclweueTxnkYp4XIJ5hmsMY8Q4wpxtyLZvW7euuj7bpdj5viDOq2VYVQjT5pT0Tvt2urfqeyeH9G0DUNEsrybXZbmSWFSZILRo0PGMbVdhkYwcMQSCc80V4xZ+KbKG0htrLS2mjt41geQWQl3SoNsh3OVYneGzxgHgFgAxK7aijGbim9H5HrYdVqlKM5ct2k9329C3a6Zczgw3tlDaTKhSI291HMoi8xtoUJlI3zuZlGeXDH52YmvcyWEepR6XMZ47p7WR2UAFWCMqsD0IPzKB+PQ4r2E3VnF9kjMVvftO0QlNs5Rm8wsXdvlYb1OMjvk8rjFeIa5Nb6V431WznjkZjPcQ2c1xIQyB7kh2xjgExPtXJwCvJORWuEqVMLUbh1OTMsDQzKnGNdX5XfsdBH4G0XU4INQu7eaaaeGN2ZrG1YjKj5cvGzEAcAk9B26Arv9AvdF/sHThNPeROtpEpVbfeOEAznI69enfv1orxKuJqObd1ue1SpQhBRS0SGeGPD9xolib3V/tklzGrXAhjUvGVkAcKn3i7DD9GCksQBwDXmUWqrdaxrdrqfh7QJtcub68lS9ubGTzbcOzKIQkifeRskMJBnC/Jzvoor0q0nJJs5qSV7HW6doczWEDvYuGaMMd9uxbkd+OtFFFeK9Weknof/2Q==" alt=""><span class="who-tx">Person 3 · TRANSIT</span></span><span class="who productive"><img class="who-av" src="data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAUDBAQEAwUEBAQFBQUGBwwIBwcHBw8LCwkMEQ8SEhEPERETFhwXExQaFRERGCEYGh0dHx8fExciJCIeJBweHx7/2wBDAQUFBQcGBw4ICA4eFBEUHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh7/wAARCAAoAAwDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDlvAX9p6JqDeItQsJrq7v4I5/tHiCwjljZQm2Rg0y+eMLlN0ThTgE5XbXnut+AdVfVrpBoDhIZnjjLafPAGUMcFUOSFx05b6mu10C+vdf8I3VjrfiS4tpGs5o7azurN5bYSLGczMypLIXTzJn2xxc5G5yBxg674p8SPHp0PhLWdLu4oLNVv7q70iBjPds7yOyG4i80oA6ICwX7nAAxTozqOpJP7iK0HGKcfzH+I7t7LXbaxsLoRafJaR3jxRSlFdnknxvIyf8AV7EIzg4BIzU1xeWsF9eCbTysb3DvbgRuq+UT8mBkcEc/jVv4rPC0fht4dOaxW8tbm5h3RLHmDeiRoqqxwiFJAN2DhvxOjpuv+JrTSdPh0vw7pM9qLKDZLPMpZ/3S8/60Y/xye9djceVPqc+7scp40LXH2aa2me7upRdxXUkIMjNqY8sTgYA37mETKwyWDdSQSfcUt4bRpILGC7S1DnyUa4eUKnRQCWOAABgDgdhRRXDim+WNjoirH//Z" alt=""><span class="who-tx">Person 4 · WORKING</span></span><span class="who productive"><img class="who-av" src="data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAUDBAQEAwUEBAQFBQUGBwwIBwcHBw8LCwkMEQ8SEhEPERETFhwXExQaFRERGCEYGh0dHx8fExciJCIeJBweHx7/2wBDAQUFBQcGBw4ICA4eFBEUHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh7/wAARCAAoACADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDb0qC1s72a+sLKyFxLhnItxHvJYnczbTubJzzznr2x6d4rj0DSfBq3SQLdalNF5dixuFiM87ISoQM2OQDIQM8ISAcAV5xPdRLdTjTLO3uL2XZEN3+jhiJcTK7OVUkKEK4ySdwGTxVLx7qM13oWmaRpzJdPFFOLveGNuFk2kwNH8hmAAOeoyeGIBU+Pm2XZhWnQnRqOEb+9vqvX5W9G+th4bEUKrnDR2OisrnwlM8FzDHb6jbaf/o04gc7JtrkGN45GbKbo+VJ+Yp1AyD2CeNtM0mG0mtobm6AZmSOOHEFsrlgoJztRM4UDOclFALHbXiPhqzvbzWRpGn2CmYQPK6CbZFwAA7DDGOJcnORxhVXhga0rbUdGup70Rxvd2b3RFrcwj5FYjbmM5YmJmzg8KQFxwBX2cadCtSioO8krv5b3PjlWx+CxUnXX7qU7R11V72s+qXVdLm5omg6fqEtrc6rouvQWcTYs0Eogy4Uqscitsm5DEgL8vyqCW5WtbXdEa3ghvdA07dp5mWeP7G0knkkSZYypkSylkJBDHC5ztI4rP8WW/iDQbwav4jvG1DTPssg+0w5JAkkUFViB/dEsqjbkKS6BWY5x0eka5FOpunuXsis0lo93CokSQ4+6uPlkG4JjnGHBzhhnOTdSKu7nt0aMKV1Fbu5yWp2M8Phu5dr2SNPJlvLqC4yiv5Z8xGKBlzt2uQGUAHB5rA0LT4tTvLDT4Qv2eXMhfcVDxrtYsMYIB+UcYI3j1yPSjPNqi61qjxxT2MeizbdLYBY7gmNnHmBsghsOpyANrAYJGT5F8H9Xi3Q2lxdr50MYlwhZjKpRCAoHIUB8c9GDgHgVzpvDwqWdro3lShWnCUkm1se4eNEi8SeHrmxSwh+1xkXFp5SbmaWMHAxuG5mRpEXOfmdTjIFedeB/Dfi++1KK7ka7udPvBujurhlh81VDbgls0rToZIwMRksuQzMq7mUlFXV/dyXKKk7rU7rxlMNE8CagbO3nZ5rWZZXktHnIiMTeY8u3oojVunGcccmuI0DxZcapapots+kiN2MlwRaPH5j7nZm2zDaScxtuXcSyFgwztUorixTbi2dVDc//2Q==" alt=""><span class="who-tx">Person 5 · TRANSIT</span></span></td><td><span class="who unproductive"><img class="who-av" src="data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAUDBAQEAwUEBAQFBQUGBwwIBwcHBw8LCwkMEQ8SEhEPERETFhwXExQaFRERGCEYGh0dHx8fExciJCIeJBweHx7/2wBDAQUFBQcGBw4ICA4eFBEUHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh7/wAARCAAoABMDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD6Z8XeKNCt4Xe6ufMtraYwSILUy5myoAAI7bsE9MuBnJxXkU0nijVPi6fFmmQ6lc6Np6l7bT3hlS3aIW5jOwD5JTudm28EMCBkgVz2jajpV5eRW2mLHbG91BBFpuwSJLIQSJlcDIIwC42n5URwTtYj3jRL6zhgGn2cMgMDbCPLKhjnJwT15JB77gc85rroUal22jmzHE0KUIqGre/keYaprXiS81Ge5VbyHe5zGj7AjDgrtzkEEEEHnOc80VL4p8c+Ff7fuvtuqeGLa4BUPFe6gkc6fKOHUuCpx/CQCOhAoq5Np20IpxvFPX7zwzw9q8HhvxtpupXIurwR3TzG2t2SKNN8TRl0RVVMqhGF6tnqoyy+ya38UfC114Y1q303VZ7q/NkIxFHFOBltqeYJ3jUkru3EFm4UAEYGPEvFtoBqkENvGeVEYTeWbIwM/McnP17cAmk+GzxWNje6xdW9lapMUj80Ikfzlj8pbP8AFmMAHrgA5IJrtjaNDmZhUpKpVXkWtL8EzX2nw3en6FHfWsi5iuFsZpA46ZDI4U+mQPrk5NFdUtpeuNzXVxuyQwhGUBBwQMA9DwfcGiuL2iOrll2OZi0nX73UZb+yKRzROqxPLlw6YI81Sq7W6ZIXIDEr1VgO98J+GhpOkx20ko8wfM5jUYZj15IyR2BIzgCiiuXF4iaXKttDopU43ub4SNeAWXk8CQj9M0UUV53PLudNkf/Z" alt=""><span class="who-tx">Person 1 · WAITING</span></span><span class="who unproductive"><img class="who-av" src="data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAUDBAQEAwUEBAQFBQUGBwwIBwcHBw8LCwkMEQ8SEhEPERETFhwXExQaFRERGCEYGh0dHx8fExciJCIeJBweHx7/2wBDAQUFBQcGBw4ICA4eFBEUHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh7/wAARCAAoACADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDb0qC1s72a+sLKyFxLhnItxHvJYnczbTubJzzznr2x6d4rj0DSfBq3SQLdalNF5dixuFiM87ISoQM2OQDIQM8ISAcAV5xPdRLdTjTLO3uL2XZEN3+jhiJcTK7OVUkKEK4ySdwGTxVLx7qM13oWmaRpzJdPFFOLveGNuFk2kwNH8hmAAOeoyeGIBU+Pm2XZhWnQnRqOEb+9vqvX5W9G+th4bEUKrnDR2OisrnwlM8FzDHb6jbaf/o04gc7JtrkGN45GbKbo+VJ+Yp1AyD2CeNtM0mG0mtobm6AZmSOOHEFsrlgoJztRM4UDOclFALHbXiPhqzvbzWRpGn2CmYQPK6CbZFwAA7DDGOJcnORxhVXhga0rbUdGup70Rxvd2b3RFrcwj5FYjbmM5YmJmzg8KQFxwBX2cadCtSioO8krv5b3PjlWx+CxUnXX7qU7R11V72s+qXVdLm5omg6fqEtrc6rouvQWcTYs0Eogy4Uqscitsm5DEgL8vyqCW5WtbXdEa3ghvdA07dp5mWeP7G0knkkSZYypkSylkJBDHC5ztI4rP8WW/iDQbwav4jvG1DTPssg+0w5JAkkUFViB/dEsqjbkKS6BWY5x0eka5FOpunuXsis0lo93CokSQ4+6uPlkG4JjnGHBzhhnOTdSKu7nt0aMKV1Fbu5yWp2M8Phu5dr2SNPJlvLqC4yiv5Z8xGKBlzt2uQGUAHB5rA0LT4tTvLDT4Qv2eXMhfcVDxrtYsMYIB+UcYI3j1yPSjPNqi61qjxxT2MeizbdLYBY7gmNnHmBsghsOpyANrAYJGT5F8H9Xi3Q2lxdr50MYlwhZjKpRCAoHIUB8c9GDgHgVzpvDwqWdro3lShWnCUkm1se4eNEi8SeHrmxSwh+1xkXFp5SbmaWMHAxuG5mRpEXOfmdTjIFedeB/Dfi++1KK7ka7udPvBujurhlh81VDbgls0rToZIwMRksuQzMq7mUlFXV/dyXKKk7rU7rxlMNE8CagbO3nZ5rWZZXktHnIiMTeY8u3oojVunGcccmuI0DxZcapapots+kiN2MlwRaPH5j7nZm2zDaScxtuXcSyFgwztUorixTbi2dVDc//2Q==" alt=""><span class="who-tx">Person 5 · WAITING</span></span></td></tr></tbody></table>
+    </section>
+  <div id="peopleview">
+
+    <section class="card filters" id="filters">
+      <div class="lbl">Filter</div>
+      <div class="frow">
+        <label>Counts as
+          <select id="f-class">
+            <option value="">any</option>
+            <option value="productive">Productive</option>
+            <option value="unproductive">Unproductive</option>
+            <option value="neutral">Neutral</option>
+          </select></label>
+        <label>Label
+          <select id="f-label"><option value="">any</option><option value="TRANSIT">TRANSIT</option><option value="WAITING">WAITING</option><option value="WORKING">WORKING</option></select>
+        </label>
+        <label>Track
+          <select id="f-track"><option value="">all</option><option value="1">Person 1 (#1)</option><option value="2">Person 2 (#2)</option><option value="3">Person 3 (#3)</option><option value="4">Person 4 (#4)</option><option value="71">Person 5 (#71)</option></select>
+        </label>
+        <label>Min duration
+          <input id="f-dur" type="number" min="0" step="1" value="0"> s</label>
+        <button class="chip" id="f-reset">Reset</button>
+      </div>
+      <div class="fhint" id="f-count"></div>
+    </section>
+
+        <section class="card trackcard" data-track="1"
+                 data-class="unproductive" data-pct="0.0">
+          <div class="hd">
+            <div class="thumb"><img src="data:image/jpeg;base64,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" alt="Person 1"></div>
+            <div class="meta">
+              <h2>Person 1 <span class="tid">#1</span></h2>
+              <div class="kpi"><b style="color:#d64545">
+                0%</b><span>productive (advisory)</span></div>
+              <div class="sub">present 0:00:05 &middot;
+                seen 3879s–3884s <span class="muted">wall 16:07:10–16:07:15</span></div>
+              <button class="chip" data-t="0.00">▶ jump to first sighting</button>
+            </div>
+          </div>
+          <div class="lbl">Productive vs unproductive — over time, click to seek</div>
+          <svg viewBox="0 0 760 34" width="100%" height="34" preserveAspectRatio="none" role="img" class="tl"><rect class="seg" x="0.0" y="0" width="768.5" height="34" fill="#d64545" data-t="0.00"><title>Unproductive — click to seek to 3879s</title></rect></svg>
+          <div class="split-nums">
+            <span><i style="background:#1f9d55"></i>
+              productive 0:00:00</span>
+            <span><i style="background:#d64545"></i>
+              unproductive 0:00:05</span>
+            <span><i style="background:#9aa1ab"></i>
+              neutral 0:00:00</span>
+          </div>
+          <div class="lbl">Time in state — same scale, click to seek</div>
+          <svg viewBox="0 0 760 34" width="100%" height="34" preserveAspectRatio="none" role="img" class="tl"><rect class="seg" x="0.0" y="0" width="768.5" height="34" fill="#ffa500" data-t="0.00"><title>WAITING — click to seek to 3879s</title></rect></svg>
+          <div class="lbl">Notable events — same scale, click to seek</div>
+          <svg viewBox="0 0 760 34" width="100%" height="34" preserveAspectRatio="none" role="img" class="tl evstrip"><rect class="seg" x="136.6" y="4" width="631.9" height="26" rx="3" fill="#9aa1ab" data-t="0.89"><title>PPE_MISSING_HELMET — 3880s (4.1s) — click to seek</title></rect><rect class="seg" x="307.4" y="4" width="384.3" height="26" rx="3" fill="#9aa1ab" data-t="2.00"><title>PPE_MISSING_VEST — 3881s (2.5s) — click to seek</title></rect></svg>
+          <svg viewBox="0 0 760 18" width="100%" height="18" preserveAspectRatio="none" role="img" class="axis" aria-hidden="true"><line x1="1.0" y1="0" x2="1.0" y2="5" class="ax-tk"/><text x="1.0" y="15" text-anchor="start" class="ax-lb">16:07:11</text><line x1="153.8" y1="0" x2="153.8" y2="5" class="ax-tk"/><text x="153.8" y="15" text-anchor="middle" class="ax-lb">16:07:12</text><line x1="307.5" y1="0" x2="307.5" y2="5" class="ax-tk"/><text x="307.5" y="15" text-anchor="middle" class="ax-lb">16:07:13</text><line x1="461.2" y1="0" x2="461.2" y2="5" class="ax-tk"/><text x="461.2" y="15" text-anchor="middle" class="ax-lb">16:07:14</text><line x1="614.9" y1="0" x2="614.9" y2="5" class="ax-tk"/><text x="614.9" y="15" text-anchor="middle" class="ax-lb">16:07:15</text></svg>
+          <div class="cols">
+            <div><div class="lbl">Breakdown — click a header to sort</div>
+              <table class="st sortable"><thead><tr>
+                <th data-sort="text">state</th><th data-sort="num">time</th>
+              </tr></thead><tbody><tr><td><i style="background:#ffa500"></i>WAITING</td><td>5.0s</td></tr></tbody></table></div>
+            <div><div class="lbl">Notable events — click a row to seek</div>
+              <table class="ev sortable"><thead><tr>
+                <th data-sort="text">event</th><th data-sort="text">when</th>
+                <th data-sort="num">dur</th></tr></thead>
+                <tbody><tr class="seekrow evrow" data-t="0.89" data-label="PPE_MISSING_HELMET" data-class="neutral" data-dur="4.11"><td>PPE_MISSING_HELMET</td><td>3880–3884s</td><td>4.1s</td></tr><tr class="seekrow evrow" data-t="2.00" data-label="PPE_MISSING_VEST" data-class="neutral" data-dur="2.50"><td>PPE_MISSING_VEST</td><td>3881–3883s</td><td>2.5s</td></tr></tbody></table></div>
+          </div>
+        </section>
+        <section class="card trackcard" data-track="2"
+                 data-class="productive" data-pct="100.0">
+          <div class="hd">
+            <div class="thumb"><img src="data:image/jpeg;base64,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" alt="Person 2"></div>
+            <div class="meta">
+              <h2>Person 2 <span class="tid">#2</span></h2>
+              <div class="kpi"><b style="color:#1f9d55">
+                100%</b><span>productive (advisory)</span></div>
+              <div class="sub">present 0:00:05 &middot;
+                seen 3879s–3884s <span class="muted">wall 16:07:10–16:07:15</span></div>
+              <button class="chip" data-t="0.00">▶ jump to first sighting</button>
+            </div>
+          </div>
+          <div class="lbl">Productive vs unproductive — over time, click to seek</div>
+          <svg viewBox="0 0 760 34" width="100%" height="34" preserveAspectRatio="none" role="img" class="tl"><rect class="seg" x="0.0" y="0" width="768.5" height="34" fill="#1f9d55" data-t="0.00"><title>Productive — click to seek to 3879s</title></rect></svg>
+          <div class="split-nums">
+            <span><i style="background:#1f9d55"></i>
+              productive 0:00:05</span>
+            <span><i style="background:#d64545"></i>
+              unproductive 0:00:00</span>
+            <span><i style="background:#9aa1ab"></i>
+              neutral 0:00:00</span>
+          </div>
+          <div class="lbl">Time in state — same scale, click to seek</div>
+          <svg viewBox="0 0 760 34" width="100%" height="34" preserveAspectRatio="none" role="img" class="tl"><rect class="seg" x="0.0" y="0" width="768.5" height="34" fill="#00aaff" data-t="0.00"><title>TRANSIT — click to seek to 3879s</title></rect></svg>
+          <div class="lbl">Notable events — same scale, click to seek</div>
+          <svg viewBox="0 0 760 34" width="100%" height="34" preserveAspectRatio="none" role="img" class="tl evstrip"><rect class="seg" x="68.3" y="4" width="700.2" height="26" rx="3" fill="#9aa1ab" data-t="0.44"><title>PPE_MISSING_VEST — 3879s (4.6s) — click to seek</title></rect></svg>
+          <svg viewBox="0 0 760 18" width="100%" height="18" preserveAspectRatio="none" role="img" class="axis" aria-hidden="true"><line x1="1.0" y1="0" x2="1.0" y2="5" class="ax-tk"/><text x="1.0" y="15" text-anchor="start" class="ax-lb">16:07:11</text><line x1="153.8" y1="0" x2="153.8" y2="5" class="ax-tk"/><text x="153.8" y="15" text-anchor="middle" class="ax-lb">16:07:12</text><line x1="307.5" y1="0" x2="307.5" y2="5" class="ax-tk"/><text x="307.5" y="15" text-anchor="middle" class="ax-lb">16:07:13</text><line x1="461.2" y1="0" x2="461.2" y2="5" class="ax-tk"/><text x="461.2" y="15" text-anchor="middle" class="ax-lb">16:07:14</text><line x1="614.9" y1="0" x2="614.9" y2="5" class="ax-tk"/><text x="614.9" y="15" text-anchor="middle" class="ax-lb">16:07:15</text></svg>
+          <div class="cols">
+            <div><div class="lbl">Breakdown — click a header to sort</div>
+              <table class="st sortable"><thead><tr>
+                <th data-sort="text">state</th><th data-sort="num">time</th>
+              </tr></thead><tbody><tr><td><i style="background:#00aaff"></i>TRANSIT</td><td>5.0s</td></tr></tbody></table></div>
+            <div><div class="lbl">Notable events — click a row to seek</div>
+              <table class="ev sortable"><thead><tr>
+                <th data-sort="text">event</th><th data-sort="text">when</th>
+                <th data-sort="num">dur</th></tr></thead>
+                <tbody><tr class="seekrow evrow" data-t="0.44" data-label="PPE_MISSING_VEST" data-class="neutral" data-dur="4.56"><td>PPE_MISSING_VEST</td><td>3879–3884s</td><td>4.6s</td></tr></tbody></table></div>
+          </div>
+        </section>
+        <section class="card trackcard" data-track="3"
+                 data-class="productive" data-pct="100.0">
+          <div class="hd">
+            <div class="thumb"><img src="data:image/jpeg;base64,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" alt="Person 3"></div>
+            <div class="meta">
+              <h2>Person 3 <span class="tid">#3</span></h2>
+              <div class="kpi"><b style="color:#1f9d55">
+                100%</b><span>productive (advisory)</span></div>
+              <div class="sub">present 0:00:04 &middot;
+                seen 3879s–3884s <span class="muted">wall 16:07:10–16:07:15</span></div>
+              <button class="chip" data-t="0.00">▶ jump to first sighting</button>
+            </div>
+          </div>
+          <div class="lbl">Productive vs unproductive — over time, click to seek</div>
+          <svg viewBox="0 0 760 34" width="100%" height="34" preserveAspectRatio="none" role="img" class="tl"><rect class="seg" x="0.0" y="0" width="768.7" height="34" fill="#1f9d55" data-t="0.00"><title>Productive — click to seek to 3879s</title></rect></svg>
+          <div class="split-nums">
+            <span><i style="background:#1f9d55"></i>
+              productive 0:00:04</span>
+            <span><i style="background:#d64545"></i>
+              unproductive 0:00:00</span>
+            <span><i style="background:#9aa1ab"></i>
+              neutral 0:00:00</span>
+          </div>
+          <div class="lbl">Time in state — same scale, click to seek</div>
+          <svg viewBox="0 0 760 34" width="100%" height="34" preserveAspectRatio="none" role="img" class="tl"><rect class="seg" x="0.0" y="0" width="768.7" height="34" fill="#00aaff" data-t="0.00"><title>TRANSIT — click to seek to 3879s</title></rect></svg>
+          <div class="lbl">Notable events — same scale, click to seek</div>
+          <svg viewBox="0 0 760 34" width="100%" height="34" preserveAspectRatio="none" role="img" class="tl evstrip"><rect class="seg" x="69.9" y="4" width="218.4" height="26" rx="3" fill="#9aa1ab" data-t="0.44"><title>PPE_MISSING_VEST — 3879s (1.4s) — click to seek</title></rect></svg>
+          <svg viewBox="0 0 760 18" width="100%" height="18" preserveAspectRatio="none" role="img" class="axis" aria-hidden="true"><line x1="1.0" y1="0" x2="1.0" y2="5" class="ax-tk"/><text x="1.0" y="15" text-anchor="start" class="ax-lb">16:07:11</text><line x1="157.3" y1="0" x2="157.3" y2="5" class="ax-tk"/><text x="157.3" y="15" text-anchor="middle" class="ax-lb">16:07:12</text><line x1="314.5" y1="0" x2="314.5" y2="5" class="ax-tk"/><text x="314.5" y="15" text-anchor="middle" class="ax-lb">16:07:13</text><line x1="471.8" y1="0" x2="471.8" y2="5" class="ax-tk"/><text x="471.8" y="15" text-anchor="middle" class="ax-lb">16:07:14</text><line x1="629.0" y1="0" x2="629.0" y2="5" class="ax-tk"/><text x="629.0" y="15" text-anchor="middle" class="ax-lb">16:07:15</text></svg>
+          <div class="cols">
+            <div><div class="lbl">Breakdown — click a header to sort</div>
+              <table class="st sortable"><thead><tr>
+                <th data-sort="text">state</th><th data-sort="num">time</th>
+              </tr></thead><tbody><tr><td><i style="background:#00aaff"></i>TRANSIT</td><td>3.8s</td></tr></tbody></table></div>
+            <div><div class="lbl">Notable events — click a row to seek</div>
+              <table class="ev sortable"><thead><tr>
+                <th data-sort="text">event</th><th data-sort="text">when</th>
+                <th data-sort="num">dur</th></tr></thead>
+                <tbody><tr class="seekrow evrow" data-t="0.44" data-label="PPE_MISSING_VEST" data-class="neutral" data-dur="1.39"><td>PPE_MISSING_VEST</td><td>3879–3881s</td><td>1.4s</td></tr></tbody></table></div>
+          </div>
+        </section>
+        <section class="card trackcard" data-track="4"
+                 data-class="productive" data-pct="100.0">
+          <div class="hd">
+            <div class="thumb"><img src="data:image/jpeg;base64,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" alt="Person 4"></div>
+            <div class="meta">
+              <h2>Person 4 <span class="tid">#4</span></h2>
+              <div class="kpi"><b style="color:#1f9d55">
+                100%</b><span>productive (advisory)</span></div>
+              <div class="sub">present 0:00:01 &middot;
+                seen 3879s–3883s <span class="muted">wall 16:07:10–16:07:14</span></div>
+              <button class="chip" data-t="0.00">▶ jump to first sighting</button>
+            </div>
+          </div>
+          <div class="lbl">Productive vs unproductive — over time, click to seek</div>
+          <svg viewBox="0 0 760 34" width="100%" height="34" preserveAspectRatio="none" role="img" class="tl"><rect class="seg" x="0.0" y="0" width="772.1" height="34" fill="#1f9d55" data-t="0.00"><title>Productive — click to seek to 3879s</title></rect></svg>
+          <div class="split-nums">
+            <span><i style="background:#1f9d55"></i>
+              productive 0:00:01</span>
+            <span><i style="background:#d64545"></i>
+              unproductive 0:00:00</span>
+            <span><i style="background:#9aa1ab"></i>
+              neutral 0:00:00</span>
+          </div>
+          <div class="lbl">Time in state — same scale, click to seek</div>
+          <svg viewBox="0 0 760 34" width="100%" height="34" preserveAspectRatio="none" role="img" class="tl"><rect class="seg" x="0.0" y="0" width="772.1" height="34" fill="#00c800" data-t="0.00"><title>WORKING — click to seek to 3879s</title></rect></svg>
+          <div class="lbl">Notable events — same scale, click to seek</div>
+          <svg viewBox="0 0 760 34" width="100%" height="34" preserveAspectRatio="none" role="img" class="tl evstrip"></svg>
+          <svg viewBox="0 0 760 18" width="100%" height="18" preserveAspectRatio="none" role="img" class="axis" aria-hidden="true"><line x1="1.0" y1="0" x2="1.0" y2="5" class="ax-tk"/><text x="1.0" y="15" text-anchor="start" class="ax-lb">16:07:11</text><line x1="217.2" y1="0" x2="217.2" y2="5" class="ax-tk"/><text x="217.2" y="15" text-anchor="middle" class="ax-lb">16:07:12</text><line x1="434.4" y1="0" x2="434.4" y2="5" class="ax-tk"/><text x="434.4" y="15" text-anchor="middle" class="ax-lb">16:07:13</text><line x1="651.5" y1="0" x2="651.5" y2="5" class="ax-tk"/><text x="651.5" y="15" text-anchor="middle" class="ax-lb">16:07:14</text></svg>
+          <div class="cols">
+            <div><div class="lbl">Breakdown — click a header to sort</div>
+              <table class="st sortable"><thead><tr>
+                <th data-sort="text">state</th><th data-sort="num">time</th>
+              </tr></thead><tbody><tr><td><i style="background:#00c800"></i>WORKING</td><td>1.1s</td></tr></tbody></table></div>
+            <div><div class="lbl">Notable events — click a row to seek</div>
+              <table class="ev sortable"><thead><tr>
+                <th data-sort="text">event</th><th data-sort="text">when</th>
+                <th data-sort="num">dur</th></tr></thead>
+                <tbody><tr><td colspan="3" class="muted">none</td></tr></tbody></table></div>
+          </div>
+        </section>
+        <section class="card trackcard" data-track="71"
+                 data-class="unproductive" data-pct="40.0">
+          <div class="hd">
+            <div class="thumb"><img src="data:image/jpeg;base64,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" alt="Person 5"></div>
+            <div class="meta">
+              <h2>Person 5 <span class="tid">#71</span></h2>
+              <div class="kpi"><b style="color:#d64545">
+                40%</b><span>productive (advisory)</span></div>
+              <div class="sub">present 0:00:00 &middot;
+                seen 3884s–3884s <span class="muted">wall 16:07:15–16:07:15</span></div>
+              <button class="chip" data-t="4.61">▶ jump to first sighting</button>
+            </div>
+          </div>
+          <div class="lbl">Productive vs unproductive — over time, click to seek</div>
+          <svg viewBox="0 0 760 34" width="100%" height="34" preserveAspectRatio="none" role="img" class="tl"><rect class="seg" x="0.0" y="0" width="380.0" height="34" fill="#1f9d55" data-t="4.61"><title>Productive — click to seek to 3884s</title></rect><rect class="seg" x="380.0" y="0" width="506.7" height="34" fill="#d64545" data-t="4.78"><title>Unproductive — click to seek to 3884s</title></rect></svg>
+          <div class="split-nums">
+            <span><i style="background:#1f9d55"></i>
+              productive 0:00:00</span>
+            <span><i style="background:#d64545"></i>
+              unproductive 0:00:00</span>
+            <span><i style="background:#9aa1ab"></i>
+              neutral 0:00:00</span>
+          </div>
+          <div class="lbl">Time in state — same scale, click to seek</div>
+          <svg viewBox="0 0 760 34" width="100%" height="34" preserveAspectRatio="none" role="img" class="tl"><rect class="seg" x="0.0" y="0" width="380.0" height="34" fill="#00aaff" data-t="4.61"><title>TRANSIT — click to seek to 3884s</title></rect><rect class="seg" x="380.0" y="0" width="506.7" height="34" fill="#ffa500" data-t="4.78"><title>WAITING — click to seek to 3884s</title></rect></svg>
+          <div class="lbl">Notable events — same scale, click to seek</div>
+          <svg viewBox="0 0 760 34" width="100%" height="34" preserveAspectRatio="none" role="img" class="tl evstrip"></svg>
+          <svg viewBox="0 0 760 18" width="100%" height="18" preserveAspectRatio="none" role="img" class="axis" aria-hidden="true"></svg>
+          <div class="cols">
+            <div><div class="lbl">Breakdown — click a header to sort</div>
+              <table class="st sortable"><thead><tr>
+                <th data-sort="text">state</th><th data-sort="num">time</th>
+              </tr></thead><tbody><tr><td><i style="background:#ffa500"></i>WAITING</td><td>0.2s</td></tr><tr><td><i style="background:#00aaff"></i>TRANSIT</td><td>0.1s</td></tr></tbody></table></div>
+            <div><div class="lbl">Notable events — click a row to seek</div>
+              <table class="ev sortable"><thead><tr>
+                <th data-sort="text">event</th><th data-sort="text">when</th>
+                <th data-sort="num">dur</th></tr></thead>
+                <tbody><tr><td colspan="3" class="muted">none</td></tr></tbody></table></div>
+          </div>
+        </section>
+  </div>
+</div>
+<script>
+(function(){
+  var vid = document.getElementById('vid');
+  var hint = document.getElementById('playhint');
+  function seek(t){
+    if(!vid) return;
+    vid.currentTime = Math.max(0, t);
+    var p = vid.play(); if(p&&p.catch) p.catch(function(){});
+    if(hint){hint.classList.add('flash');
+      hint.textContent='Seeking to '+t.toFixed(1)+'s…';
+      setTimeout(function(){hint.classList.remove('flash');},900);}
+    // The player scrolls with the page now, so bring it back into view on
+    // every seek — otherwise clicking a timeline far down does nothing visible.
+    var pl=document.getElementById('player');
+    if(pl) pl.scrollIntoView({behavior:'smooth',block:'center'});
+  }
+  document.addEventListener('click',function(e){
+    var el=e.target.closest('[data-t]');
+    if(!el) return;
+    var t=parseFloat(el.getAttribute('data-t'));
+    if(!isNaN(t)) seek(t);
+  });
+
+  // ---- source toggle: swap stabilized/raw clip, keep position ----
+  document.querySelectorAll('.srcbtn').forEach(function(b){
+    b.addEventListener('click',function(){
+      if(!vid) return;
+      var at=vid.currentTime, playing=!vid.paused;
+      document.querySelectorAll('.srcbtn').forEach(function(o){
+        o.classList.toggle('on', o===b);
+      });
+      vid.src=b.getAttribute('data-src');
+      vid.addEventListener('loadedmetadata',function once(){
+        vid.currentTime=at; if(playing) vid.play();
+        vid.removeEventListener('loadedmetadata',once);
+      });
+    });
+  });
+
+  // ---- filtering: hides event rows, then any track card left with none ----
+  var fc=document.getElementById('f-class'), fl=document.getElementById('f-label'),
+      ft=document.getElementById('f-track'), fd=document.getElementById('f-dur'),
+      fr=document.getElementById('f-reset'), out=document.getElementById('f-count');
+  function apply(){
+    if(!fc) return;
+    var c=fc.value, l=fl.value, t=ft.value, d=parseFloat(fd.value)||0;
+    var shownEv=0, shownTk=0;
+    document.querySelectorAll('.trackcard').forEach(function(card){
+      var keep = !t || card.getAttribute('data-track')===t;
+      var rows = card.querySelectorAll('tr.evrow'), any=0;
+      rows.forEach(function(r){
+        var ok = (!c || r.getAttribute('data-class')===c)
+              && (!l || r.getAttribute('data-label')===l)
+              && (parseFloat(r.getAttribute('data-dur'))||0) >= d;
+        r.style.display = ok ? '' : 'none';
+        if(ok) any++;
+      });
+      // With an event-level filter active, a card with no surviving events is
+      // noise — hide it so the page shows only what matched.
+      var filtering = c||l||d>0;
+      var show = keep && (!filtering || any>0);
+      card.style.display = show ? '' : 'none';
+      if(show){ shownTk++; shownEv+=any; }
+    });
+    out.textContent = shownTk+' track(s), '+shownEv+' event(s) shown';
+  }
+  // ---- view switching: per-person cards vs the by-time table ----
+  var peopleView=document.getElementById('peopleview'),
+      timeView=document.getElementById('bytime');
+  document.querySelectorAll('.vbtn').forEach(function(b){
+    b.addEventListener('click',function(){
+      document.querySelectorAll('.vbtn').forEach(function(o){
+        o.classList.toggle('on', o===b);
+      });
+      var t = b.getAttribute('data-view')==='time';
+      if(timeView) timeView.hidden = !t;
+      if(peopleView) peopleView.hidden = t;
+    });
+  });
+
+  // ---- click-to-sort on any table marked .sortable ----
+  document.querySelectorAll('table.sortable th[data-sort]').forEach(function(th){
+    th.style.cursor='pointer';
+    th.addEventListener('click',function(){
+      var table=th.closest('table'), body=table.tBodies[0],
+          idx=Array.prototype.indexOf.call(th.parentNode.children, th),
+          numeric=th.getAttribute('data-sort')==='num',
+          asc=!(th.dataset.asc==='1');
+      th.dataset.asc = asc?'1':'0';
+      var rows=Array.prototype.slice.call(body.rows);
+      rows.sort(function(a,b){
+        var x=a.cells[idx].textContent.trim(), y=b.cells[idx].textContent.trim();
+        if(numeric){ x=parseFloat(x)||0; y=parseFloat(y)||0; return asc?x-y:y-x; }
+        return asc ? x.localeCompare(y) : y.localeCompare(x);
+      });
+      rows.forEach(function(r){ body.appendChild(r); });
+    });
+  });
+
+  [fc,fl,ft,fd].forEach(function(el){ if(el) el.addEventListener('input',apply); });
+  if(fr) fr.addEventListener('click',function(){
+    fc.value='';fl.value='';ft.value='';fd.value=0;apply();
+  });
+  apply();
+})();
+</script>
+</body></html>

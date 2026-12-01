@@ -65,7 +65,7 @@ def load_preset(name: str) -> tuple[Profile, list[str]]:
         candidate = Path(path)
         if candidate.is_file():
             return str(candidate.resolve())
-        bundled = paths.INPUTS_DIR / candidate.name
+        bundled = paths.INPUTS_DIR / path.replace("\\", "/").rsplit("/", 1)[-1]
         return str(bundled.resolve()) if bundled.is_file() else path
 
     prof.video_path = resolve_video(prof.video_path)

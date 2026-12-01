@@ -28,6 +28,7 @@ import numpy as np
 import pandas as pd
 
 from . import states as S
+from .ppe import EVENT_NAMES
 from .profile import Profile
 from .report import build_report
 
@@ -164,6 +165,8 @@ def rebuild_report(run_dir: str | Path, project_root: str | Path | None = None,
 
     detail_csv = run_dir / "tracks_detail.csv"
     timeline_csv = run_dir / "timeline.csv"
+    annotated = next((name for name in ("annotated.mp4", "annotated.webm")
+                      if (run_dir / name).is_file()), None)
 
     if detail_csv.exists():
         # Faithful path: boxes + reconciled ids. Build the smoothed states from
@@ -172,7 +175,7 @@ def rebuild_report(run_dir: str | Path, project_root: str | Path | None = None,
         tl = pd.read_csv(timeline_csv)
         smoothed = _smoothed_from_timeline(tl, fps)
         best = _best_boxes(detail)
-        snapshots = _crop_snapshots(run_dir / "annotated.mp4", best, start_frame)
+        snapshots = _crop_snapshots(run_dir / annotated, best, start_frame) if annotated else {}
         note = None
     else:
         # Fallback: no boxes -> no snapshots (never fake them).
@@ -192,11 +195,13 @@ def rebuild_report(run_dir: str | Path, project_root: str | Path | None = None,
     if len(events_df) and getattr(sm, "enabled", True):
         from .smoothing import consolidate_events
         cols = ["track_id", "event", "start_s", "end_s", "duration_s"]
-        rows = events_df[cols].values.tolist()
+        safety_events = events_df["event"].isin(EVENT_NAMES)
+        rows = events_df.loc[~safety_events, cols].values.tolist()
         rows = consolidate_events(
             rows, bridge_gap_s=getattr(sm, "event_bridge_gap_seconds", 1.5),
             min_seconds=getattr(sm, "event_min_seconds", 0.6))
-        events_df = pd.DataFrame(rows, columns=cols)
+        rows.extend(events_df.loc[safety_events, cols].values.tolist())
+        events_df = pd.DataFrame(rows, columns=cols).sort_values(["start_s", "track_id"])
 
     expected = getattr(profile.scene, "expected_people", 0)
     window = getattr(profile.scene, "median_window", 9)
@@ -211,12 +216,13 @@ def rebuild_report(run_dir: str | Path, project_root: str | Path | None = None,
         scene_headcount_series=headcount_series,
     )
 
-    has_video = (run_dir / "annotated.mp4").exists()
+    ppe_csv = run_dir / "ppe_timeline.csv"
+    stabilized = next((name for name in ("stabilized.mp4", "stabilized.webm")
+                       if (run_dir / name).is_file()), None)
     out_path = build_report(
         pipe, profile, run_dir / out_name, events_df,
-        video_name="annotated.mp4" if has_video else None,
-        stabilized_name=("stabilized.mp4"
-                         if (run_dir / "stabilized.mp4").exists() else None))
+        video_name=annotated, stabilized_name=stabilized,
+        ppe_timeline=pd.read_csv(ppe_csv) if ppe_csv.is_file() else None)
     if note:
         print("NOTE:", note)
     return out_path

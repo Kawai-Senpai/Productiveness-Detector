@@ -1,7 +1,7 @@
 # large / generated / local-only
 data
 models
-tests
+tests/input/
 output
 .venv
 .cache
@@ -16,3 +16,7 @@ profiles/*.json
 # docker: source clips folder (mounted at /videos), keep the folder only
 videos/*
 !videos/.gitkeep
+
+# Full-length presentation renders stay local. The short demo is shareable.
+/assets/safety-demo/runs/
+/assets/safety-demo/helmet-episode-review.csv

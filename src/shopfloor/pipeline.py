@@ -27,9 +27,10 @@ import cv2
 import numpy as np
 import pandas as pd
 
-from . import states
+from . import ppe, states
 from .geometry import build_floor_matrix, foot_point, to_floor, trajectory_metrics
 from .profile import CELLPHONE_CLASS, PERSON_CLASS, Profile
+from .video_io import open_writer
 
 
 @dataclass
@@ -51,7 +52,7 @@ class FrameResult:
     frame_index: int
     timestamp: float
     frame: np.ndarray            # annotated BGR frame
-    tracks: dict                 # track_id -> {"box":(x1,y1,x2,y2),"state":str}
+    tracks: dict                 # track_id -> box, activity state, and optional PPE evidence
     progress: float              # 0..1 within the processed range
 
 
@@ -63,14 +64,18 @@ class Pipeline:
         self._model = None
         self._phone_model = None
         self._pose_model = None
+        self._ppe_monitor: ppe.PPEMonitor | None = None
         self._byte_tracker = None   # only used by the tiled-detection path
         self._reconciled: dict[int, int] | None = None
+        self._activity_events = {states.GROUP_INTERACTION, states.REPEATED_MOVEMENT,
+                                 states.POSSIBLE_PHONE}
         # pose rule engine (hydrate dicts -> PoseRule)
         self._pose_engine = None
         if profile.pose.enabled and profile.pose.rules:
             from .pose_rules import PoseRule, PoseRuleEngine
             rules = [PoseRule.from_dict(r) for r in profile.pose.rules]
             self._pose_engine = PoseRuleEngine(rules)
+            self._activity_events.update(rule.label for rule in rules if rule.enabled)
         # priority index: label -> rank (lower = wins)
         self._priority = {lab: i for i, lab in enumerate(profile.priority)}
         # accumulators
@@ -78,8 +83,6 @@ class Pipeline:
             lambda: defaultdict(float)
         )
         self.timeline_rows: list[list] = []
-        self.event_rows: list[list] = []
-        self._open_events: dict[tuple[int, str], float] = {}
         # per-frame raw records for smoothing + reporting:
         # track_id -> list[(frame_index, state)]
         self.raw_track_states: dict[int, list[tuple[int, str]]] = defaultdict(list)
@@ -98,6 +101,10 @@ class Pipeline:
         self.snapshots: dict[int, tuple[int, np.ndarray]] = {}
         # whole-scene staffing: per-frame (frame_index, headcount, scene_state)
         self.scene_raw: list[tuple[int, int, str]] = []
+        # Raw track ID -> contiguous observations [start, exclusive end, helmet, vest].
+        self.ppe_segments: dict[int, list[list]] = defaultdict(list)
+        self.ppe_regions: dict[int, list[tuple[int, ppe.Regions]]] = defaultdict(list)
+        self._frame_rate = profile.fps
 
     def _rank(self, label: str) -> int:
         return self._priority.get(label, len(self._priority) + 1)
@@ -106,6 +113,8 @@ class Pipeline:
     def _load_models(self):
         from ultralytics import YOLO
 
+        if self.p.ppe.enabled:
+            self._ppe_monitor = ppe.PPEMonitor(self.p.ppe)
         self._model = YOLO(str(paths.model_path(self.p.model_weights)))
         if self.t.phone_enabled:
             phone_w = paths.model_path(self.p.phone_model_weights)
@@ -284,22 +293,6 @@ class Pipeline:
     def _in_work_zone(self, px: float, py: float) -> bool:
         return self._zone_at(px, py) == "work"
 
-    # ---- event span bookkeeping -------------------------------------
-    def _mark_event(self, track_id: int, kind: str, active: bool, ts: float):
-        key = (track_id, kind)
-        if active and key not in self._open_events:
-            self._open_events[key] = ts
-        elif not active and key in self._open_events:
-            start = self._open_events.pop(key)
-            self.event_rows.append([track_id, kind, round(start, 1), round(ts, 1),
-                                    round(ts - start, 1)])
-
-    def _flush_events(self, ts: float):
-        for (track_id, kind), start in list(self._open_events.items()):
-            self.event_rows.append([track_id, kind, round(start, 1), round(ts, 1),
-                                    round(ts - start, 1)])
-        self._open_events.clear()
-
     # ---- main generator ---------------------------------------------
     def run(self, video_path: str | None = None, draw: bool = True):
         """Yield a :class:`FrameResult` per processed frame within the range."""
@@ -312,6 +305,9 @@ class Pipeline:
             raise RuntimeError(f"Cannot open video: {video}")
 
         fps = cap.get(cv2.CAP_PROP_FPS) or self.p.fps
+        self._frame_rate = fps
+        ppe_stride = (max(1, round(fps * self.p.ppe.sample_seconds))
+                      if self._ppe_monitor is not None else 1)
         width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
         height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
         total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
@@ -382,6 +378,21 @@ class Pipeline:
                 coords = np.array([b for b, _ in kept]) if kept else np.empty((0, 4))
                 ids = [t for _, t in kept]
 
+            ppe_statuses = {}
+            if self._ppe_monitor is not None:
+                ppe_statuses = self._ppe_monitor.update(
+                    frame, ids, coords, ts, (frame_index - start) % ppe_stride == 0)
+                for tid, (status, regions) in ppe_statuses.items():
+                    segments = self.ppe_segments[tid]
+                    if segments and segments[-1][1:] == [frame_index, *status]:
+                        segments[-1][1] += 1
+                    else:
+                        segments.append([frame_index, frame_index + 1, *status])
+                    marks = self.ppe_regions[tid]
+                    if not marks or marks[-1][1] != regions:
+                        marks.append((frame_index, regions))
+
+            if ids:
                 # First pass: geometry, speed, motion, per-track base state.
                 for box, tid in zip(coords, ids):
                     x1, y1, x2, y2 = map(float, box)
@@ -494,14 +505,6 @@ class Pipeline:
                         if torso.size:
                             self.track_colors[tid].append(
                                 torso.reshape(-1, 3).mean(axis=0))
-                    for evt in (states.GROUP_INTERACTION, states.REPEATED_MOVEMENT,
-                                states.POSSIBLE_PHONE):
-                        self._mark_event(tid, evt, state == evt, ts)
-                    # pose-rule labels also become events
-                    if pi:
-                        for lab in pi["labels"]:
-                            self._mark_event(tid, lab, state == lab, ts)
-
                     if frame_index % max(1, round(fps)) == 0:
                         self.timeline_rows.append([
                             round(ts, 1), tid, state, in_zone,
@@ -513,6 +516,8 @@ class Pipeline:
                         "state": state,
                         "keypoints": pi["keypoints"] if pi else None,
                     }
+                    if tid in ppe_statuses:
+                        frame_tracks[tid]["ppe"], frame_tracks[tid]["ppe_regions"] = ppe_statuses[tid]
 
                     # keep the largest clean crop for a report thumbnail
                     box_area = int((x2 - x1) * (y2 - y1))
@@ -543,7 +548,6 @@ class Pipeline:
             frame_index += 1
 
         cap.release()
-        self._flush_events(frame_index / fps)
 
     # ---- classification ---------------------------------------------
     def _base_state(self, in_zone, active, idle_dur, moving_fast,
@@ -587,6 +591,8 @@ class Pipeline:
         out: dict = {}
         h, w = frame.shape[:2]
         min_h = self.p.pose.min_person_height_px
+        imgsz = self.t.effective_sub_imgsz()
+        crops, regions = [], []
         for box, tid in zip(coords, ids):
             x1, y1, x2, y2 = map(int, box)
             if (y2 - y1) < min_h:
@@ -598,28 +604,29 @@ class Pipeline:
             crop = frame[cy1:cy2, cx1:cx2]
             if crop.size == 0:
                 continue
-            res = self._pose_model(crop, conf=self.p.pose.conf,
-                                   imgsz=self.t.effective_sub_imgsz(),
-                                   verbose=False)[0]
-            if res.keypoints is None or len(res.keypoints) == 0:
-                if self._pose_engine:
-                    self._pose_engine.reset_track(tid)
-                continue
-            # pick the largest detected person in the crop
-            kdata = res.keypoints.data.cpu().numpy()  # (n,17,3)
-            best = max(range(len(kdata)),
-                       key=lambda i: (kdata[i][:, 2] > 0.3).sum())
-            kp_local = kdata[best].copy()
-            # map local crop coords -> full frame
-            kp_full = kp_local.copy()
-            kp_full[:, 0] += cx1
-            kp_full[:, 1] += cy1
+            crops.append(crop)
+            regions.append((tid, cx1, cy1))
+        batch_size = 8 if imgsz <= 640 else 1
+        for start in range(0, len(crops), batch_size):
+            results = self._pose_model(crops[start:start + batch_size], conf=self.p.pose.conf,
+                                       imgsz=imgsz, verbose=False)
+            for res, (tid, cx1, cy1) in zip(results, regions[start:start + batch_size]):
+                if res.keypoints is None or len(res.keypoints) == 0:
+                    if self._pose_engine:
+                        self._pose_engine.reset_track(tid)
+                    continue
+                kdata = res.keypoints.data.cpu().numpy()
+                best = max(range(len(kdata)), key=lambda i: (kdata[i][:, 2] > 0.3).sum())
+                kp_local = kdata[best]
+                kp_full = kp_local.copy()
+                kp_full[:, 0] += cx1
+                kp_full[:, 1] += cy1
 
-            labels = []
-            if self._pose_engine:
-                fired = self._pose_engine.evaluate(tid, Keypoints(kp_local), ts)
-                labels = [r.label for r in fired]
-            out[tid] = {"labels": labels, "keypoints": kp_full}
+                labels = []
+                if self._pose_engine:
+                    fired = self._pose_engine.evaluate(tid, Keypoints(kp_local), ts)
+                    labels = [r.label for r in fired]
+                out[tid] = {"labels": labels, "keypoints": kp_full}
         return out
 
     # ---- grouping ----------------------------------------------------
@@ -688,6 +695,8 @@ class Pipeline:
     def _phone_ids(self, frame, tracks, ids, coords, ts) -> set[int]:
         confirmed: set[int] = set()
         h, w = frame.shape[:2]
+        imgsz = self.t.effective_sub_imgsz()
+        crops, candidates = [], []
         for box, tid in zip(coords, ids):
             x1, y1, x2, y2 = map(int, box)
             if (y2 - y1) < self.t.phone_min_person_height_px:
@@ -696,19 +705,21 @@ class Pipeline:
             crop = frame[max(0, y1):min(h, y2), max(0, x1):min(w, x2)]
             if crop.size == 0:
                 continue
-            up = cv2.resize(crop, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
-            res = self._phone_model(up, classes=[CELLPHONE_CLASS],
-                                    imgsz=self.t.effective_sub_imgsz(),
-                                    conf=self.t.phone_conf, verbose=False)[0]
-            has_phone = res.boxes is not None and len(res.boxes) > 0
-            st = tracks[tid]
-            if not has_phone:
-                st.phone_since = None
-                continue
-            if st.phone_since is None:
-                st.phone_since = ts
-            if ts - st.phone_since >= self.t.phone_confirm_seconds:
-                confirmed.add(tid)
+            crops.append(cv2.resize(crop, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC))
+            candidates.append(tid)
+        batch_size = 8 if self.t.tiled_detection and imgsz <= 640 else 1
+        for start in range(0, len(crops), batch_size):
+            results = self._phone_model(crops[start:start + batch_size], classes=[CELLPHONE_CLASS],
+                                        imgsz=imgsz, conf=self.t.phone_conf, verbose=False)
+            for res, tid in zip(results, candidates[start:start + batch_size]):
+                st = tracks[tid]
+                if res.boxes is None or not len(res.boxes):
+                    st.phone_since = None
+                    continue
+                if st.phone_since is None:
+                    st.phone_since = ts
+                if ts - st.phone_since >= self.t.phone_confirm_seconds:
+                    confirmed.add(tid)
         return confirmed
 
     # ---- annotation --------------------------------------------------
@@ -753,6 +764,8 @@ class Pipeline:
             kp = info.get("keypoints")
             if kp is not None and self.p.pose.draw_skeleton:
                 self._draw_skeleton(frame, kp, col)
+            if "ppe" in info:
+                ppe.draw_status(frame, (x1, y1, x2, y2), info["ppe"], info["ppe_regions"])
 
     def _annotate_scene(self, frame, scene_rec):
         """Draw a floor-wide staffing banner across the top of the frame."""
@@ -797,6 +810,19 @@ class Pipeline:
             [float(v) for v in raw], self.p.scene.median_window)
         return {"frames": frames, "raw": raw, "smooth": smooth,
                 "expected": self.p.scene.expected_people, "fps": self.p.fps}
+
+    def _stable_scene_index(self) -> dict[int, tuple[int, str]]:
+        """Use the same smoothed count for the banner number and its status."""
+        series = self.scene_headcount_series()
+        if not series:
+            return {}
+        expected = series["expected"]
+        result = {}
+        for fi, count in zip(series["frames"], series["smooth"]):
+            headcount = int(count)
+            state = states.SCENE_STAFFED if headcount >= expected else states.SCENE_UNDERSTAFFED
+            result[fi] = (headcount, state)
+        return result
 
     def scene_timeline_df(self) -> pd.DataFrame:
         """Per-frame scene record with both raw and smoothed staffing state."""
@@ -870,20 +896,42 @@ class Pipeline:
         return pd.DataFrame(rows, columns=["frame", "time_s", "track_id",
                                            "x1", "y1", "x2", "y2"])
 
-    def events_df(self) -> pd.DataFrame:
-        # Re-key onto reconciled ids so events line up with the track cards,
-        # then consolidate: a jittery signal emits a burst of ~0.1s fragments,
-        # so we bridge small gaps into one span and drop the rest as noise.
-        # event_rows are [track_id, kind, start, end, dur]; track_id is index 0.
-        from .smoothing import consolidate_events
+    def ppe_timeline_df(self) -> pd.DataFrame:
         mapping = self.reconcile_tracks()
-        rows = [[mapping.get(r[0], r[0])] + list(r[1:]) for r in self.event_rows]
+        rows = [(mapping.get(tid, tid), start, end, round(start / self._frame_rate, 6),
+                 round(end / self._frame_rate, 6), round((end - start) / self._frame_rate, 6),
+                 helmet, vest)
+                for tid, segments in self.ppe_segments.items()
+                for start, end, helmet, vest in segments]
+        rows.sort(key=lambda row: (row[1], row[0]))
+        return pd.DataFrame(rows, columns=ppe.TIMELINE_COLUMNS)
+
+    def events_df(self, ppe_timeline: pd.DataFrame | None = None) -> pd.DataFrame:
+        from .smoothing import consolidate_events, segments_from_states
+        mapping = self.reconcile_tracks()
+        rows = []
+        # A track can disappear before another label is observed. The frame
+        # sequence bounds each event to the time the track was visible.
+        for tid, observations in self.raw_track_states.items():
+            if not observations:
+                continue
+            frames, labels = zip(*observations)
+            for span in segments_from_states(frames, labels, self._frame_rate, split_gaps=True):
+                if span["state"] in self._activity_events:
+                    rows.append([mapping.get(tid, tid), span["state"],
+                                 round(span["start_s"], 1), round(span["end_s"], 1),
+                                 round(span["duration_s"], 1)])
         sm = self.p.smoothing
         if getattr(sm, "enabled", True):
             rows = consolidate_events(
                 rows,
                 bridge_gap_s=getattr(sm, "event_bridge_gap_seconds", 1.5),
                 min_seconds=getattr(sm, "event_min_seconds", 0.6))
+        if self.p.ppe.enabled:
+            if ppe_timeline is None:
+                ppe_timeline = self.ppe_timeline_df()
+            rows.extend(ppe.missing_episodes(ppe_timeline))
+        rows.sort(key=lambda row: (row[2], row[0], row[1]))
         return pd.DataFrame(rows,
                             columns=["track_id", "event", "start_s", "end_s",
                                      "duration_s"])
@@ -998,7 +1046,7 @@ class Pipeline:
         return out
 
     def _stable_frame_index(self) -> dict[int, dict[int, tuple]]:
-        """Build {frame_index: {canonical_tid: (box, state)}} for the second
+        """Build {frame_index: {canonical_tid: (box, state, PPE)}} for the second
         pass: reconciled IDs, temporally smoothed states, EMA-smoothed boxes.
 
         Merges each canonical track's fragments in frame order so the box EMA
@@ -1012,6 +1060,12 @@ class Pipeline:
                     for tid, (frames, sm) in self.smoothed_track_states().items()}
 
         # gather boxes per canonical id, frame-sorted
+        merged_ppe: dict[int, list[list]] = defaultdict(list)
+        for tid, segments in self.ppe_segments.items():
+            merged_ppe[mapping.get(tid, tid)].extend(segments)
+        merged_regions: dict[int, list[tuple]] = defaultdict(list)
+        for tid, samples in self.ppe_regions.items():
+            merged_regions[mapping.get(tid, tid)].extend(samples)
         merged_boxes: dict[int, list[tuple]] = defaultdict(list)
         for tid, seq in self.track_boxes.items():
             merged_boxes[mapping.get(tid, tid)].extend(seq)
@@ -1023,11 +1077,22 @@ class Pipeline:
             raw = [(r[1], r[2], r[3], r[4]) for r in seq]
             smooth = ema_boxes(frames, raw, self.p.smoothing.box_alpha)
             smap = state_at.get(tid, {})
+            segments = iter(sorted(merged_ppe.get(tid, [])))
+            current = next(segments, None)
+            marks = iter(sorted(merged_regions.get(tid, []), key=lambda item: item[0]))
+            next_mark = next(marks, None)
+            regions = (None, None)
             for fi, box in zip(frames, smooth):
                 state = smap.get(fi)
                 if state is None:
                     continue
-                per_frame[fi][tid] = (box, state)
+                while current is not None and fi >= current[1]:
+                    current = next(segments, None)
+                status = tuple(current[2:]) if current is not None and current[0] <= fi else None
+                while next_mark is not None and fi >= next_mark[0]:
+                    _, regions = next_mark
+                    next_mark = next(marks, None)
+                per_frame[fi][tid] = (box, state, status, regions)
         return per_frame
 
     def render_stabilized(self, video_path: str | None = None):
@@ -1046,26 +1111,22 @@ class Pipeline:
         span = max(1, end - start)
         cap.set(cv2.CAP_PROP_POS_FRAMES, start)
 
-        # scene banner replays from the smoothed staffing timeline
-        scene_at = {}
-        if self.p.scene.enabled:
-            frames, sm = self._scene_smoothed()
-            hc = {f: h for f, h, _ in self.scene_raw}
-            scene_at = {f: (f, hc.get(f, 0), s) for f, s in zip(frames, sm)}
+        scene_at = self._stable_scene_index() if self.p.scene.enabled else {}
 
         fi = start
         while fi < end:
             ok, frame = cap.read()
             if not ok:
                 break
-            frame_tracks = {
-                tid: {"box": tuple(int(v) for v in box), "state": state,
-                      "keypoints": None}
-                for tid, (box, state) in index.get(fi, {}).items()
-            }
+            frame_tracks = {}
+            for tid, (box, state, status, regions) in index.get(fi, {}).items():
+                info = {"box": tuple(int(v) for v in box), "state": state, "keypoints": None}
+                if status is not None:
+                    info.update(ppe=status, ppe_regions=regions)
+                frame_tracks[tid] = info
             self._annotate(frame, frame_tracks)
             if fi in scene_at:
-                self._annotate_scene(frame, scene_at[fi])
+                self._annotate_scene(frame, (fi, *scene_at[fi]))
             yield fi, (fi - start + 1) / span, frame
             fi += 1
         cap.release()
@@ -1116,24 +1177,31 @@ def analyze(profile: Profile, output_dir: Path | None = None,
     pipe = Pipeline(profile)
 
     writer = None
+    video_path = None
     t0 = time.time()
     last = 0
-    for fr in pipe.run():
-        if write_video:
-            if writer is None:
-                h, w = fr.frame.shape[:2]
-                writer = cv2.VideoWriter(str(out / "annotated.mp4"),
-                                         cv2.VideoWriter_fourcc(*"mp4v"),
-                                         profile.fps, (w, h))
-            writer.write(fr.frame)
-        if progress_cb and fr.frame_index - last >= 15:
-            progress_cb(fr.progress)
-            last = fr.frame_index
-    if writer is not None:
-        writer.release()
+    try:
+        for fr in pipe.run(draw=write_video):
+            if write_video:
+                if writer is None:
+                    h, w = fr.frame.shape[:2]
+                    writer, video_path = open_writer(out / "annotated.mp4", profile.fps, w, h)
+                    if writer is None:
+                        raise RuntimeError(f"Cannot open a video writer in {out}")
+                writer.write(fr.frame)
+            if progress_cb and fr.frame_index - last >= 15:
+                progress_cb(fr.progress)
+                last = fr.frame_index
+    finally:
+        if writer is not None:
+            writer.release()
 
     tl = pipe.timeline_df(); tl.to_csv(out / "timeline.csv", index=False)
-    ev = pipe.events_df(); ev.to_csv(out / "events.csv", index=False)
+    ppe_timeline = pipe.ppe_timeline_df() if profile.ppe.enabled else None
+    ev = pipe.events_df(ppe_timeline)
+    ev.to_csv(out / "events.csv", index=False)
+    ppe_paths = (ppe.write_tables(out, profile, ppe_timeline, ev)
+                 if ppe_timeline is not None else {})
     # per-frame reconciled boxes: lets a report be rebuilt later with real
     # person crops and reconciliation, no re-detection needed.
     pipe.tracks_detail_df().to_csv(out / "tracks_detail.csv", index=False)
@@ -1146,16 +1214,18 @@ def analyze(profile: Profile, output_dir: Path | None = None,
         pipe.scene_timeline_df().to_csv(scene_csv, index=False)
     from .report import build_report
     report_path = build_report(pipe, profile, out / "report.html", ev,
-                               video_name="annotated.mp4" if write_video else None)
+                               video_name=video_path.name if video_path else None,
+                               ppe_timeline=ppe_timeline)
     return {
         "output_dir": str(out),
-        "annotated": str(out / "annotated.mp4") if write_video else None,
+        "annotated": str(video_path) if video_path else None,
         "timeline": str(out / "timeline.csv"),
         "tracks_detail": str(out / "tracks_detail.csv"),
         "events": str(out / "events.csv"),
         "summary": str(out / "track_summary.csv"),
         "scene": str(scene_csv) if scene_csv else None,
         "report": str(report_path),
+        **ppe_paths,
         "seconds": round(time.time() - t0, 1),
     }
 
@@ -1173,7 +1243,18 @@ def main():
     ap.add_argument("--start", type=int, default=None)
     ap.add_argument("--end", type=int, default=None)
     ap.add_argument("--no-video", action="store_true")
+    ap.add_argument("--ppe", action=argparse.BooleanOptionalAction, default=None,
+                    help="enable or disable helmet and safety vest checks")
+    ap.add_argument("--ppe-weights", help="PPE model filename in models/ or absolute path")
     args = ap.parse_args()
+
+    cap = cv2.VideoCapture(args.video)
+    if not cap.isOpened():
+        ap.error(f"Cannot open video: {args.video}")
+    fps = cap.get(cv2.CAP_PROP_FPS) or 18.0
+    w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+    h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    cap.release()
 
     name = args.preset or preset_mod.get_last_preset()
     profile = None
@@ -1181,15 +1262,11 @@ def main():
         try:
             profile, _ = preset_mod.load_preset(name)
             profile.video_path = str(Path(args.video).resolve())
+            profile.fps, profile.width, profile.height = fps, w, h
             print(f"Using preset '{name}'.")
         except Exception as e:
             print(f"Could not load preset '{name}': {e}")
     if profile is None:
-        cap = cv2.VideoCapture(args.video)
-        fps = cap.get(cv2.CAP_PROP_FPS) or 18.0
-        w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-        h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-        cap.release()
         profile = new_profile(args.video, fps, w, h)
         print("No preset found; running with defaults and NO zones "
               "(everything will be off-zone). Use the admin GUI to mark zones "
@@ -1198,6 +1275,10 @@ def main():
         profile.process_range.start_frame = args.start
     if args.end is not None:
         profile.process_range.end_frame = args.end
+    if args.ppe is not None:
+        profile.ppe.enabled = args.ppe
+    if args.ppe_weights:
+        profile.ppe.weights = args.ppe_weights
 
     res = analyze(profile, write_video=not args.no_video,
                   progress_cb=lambda p: print(f"\r{p*100:5.1f}%", end=""))

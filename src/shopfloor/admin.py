@@ -19,7 +19,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog,
-    QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
+    QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
     QMessageBox, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSlider,
     QSpinBox, QSplitter, QTableView, QTabWidget, QVBoxLayout, QWidget,
     QAbstractItemView,
@@ -231,13 +231,20 @@ class AdminWindow(QWidget):
             if announce:
                 QMessageBox.critical(self, "Preset", f"Could not load '{name}':\n{e}")
             return
+        previous = self.profile
         self.profile = prof
         self.recent_videos = list(recent)
         preset.set_last_preset(name)
         # if the preset remembers videos, offer to open the first available one
         vid = next((v for v in self.recent_videos if v and Path(v).exists()), None)
-        if vid and (self.video_path is None):
-            self._open_video_meta(vid)
+        if self.video_path and previous is not None:
+            prof.video_path = self.video_path
+            prof.fps, prof.width, prof.height = previous.fps, previous.width, previous.height
+        elif vid:
+            meta = self._open_video_meta(vid)
+            if meta is not None:
+                prof.video_path = self.video_path
+                prof.fps, prof.width, prof.height = meta
         self._apply_profile_to_ui()
         if self.video_path:
             self.seek_frame(self.frame_slider.value())
@@ -387,6 +394,30 @@ class AdminWindow(QWidget):
         form.addRow(self.chk_reconcile)
         controls.addWidget(tg)
 
+        safety_group = QGroupBox("Safety equipment")
+        safety_form = QFormLayout(safety_group)
+        ppe_defaults = profile.PPEConfig()
+        self.chk_ppe = QCheckBox("Check helmets and safety vests")
+        self.ed_ppe_weights = QLineEdit()
+        self.ed_ppe_weights.setPlaceholderText(ppe_defaults.weights)
+        self.ed_ppe_weights.setToolTip("Filename in models/ or an absolute path to PPE weights")
+        safety_form.addRow(self.chk_ppe)
+        self.sp_helmet_missing = self._dspin(0.01, 1.0, 0.01, ppe_defaults.helmet_missing_conf)
+        self.sp_vest_missing = self._dspin(0.01, 1.0, 0.01, ppe_defaults.vest_missing_conf)
+        self.sp_ppe_confirmation = self._dspin(0.1, 10.0, 0.05, ppe_defaults.confirm_seconds)
+        self.sp_ppe_height = self._spin(30, 1080, 10, ppe_defaults.min_person_height_px)
+        for label, control in (
+            ("PPE model", self.ed_ppe_weights),
+            ("Missing helmet confidence", self.sp_helmet_missing),
+            ("Missing vest confidence", self.sp_vest_missing),
+            ("Confirmation (s)", self.sp_ppe_confirmation),
+            ("Min. person height (px)", self.sp_ppe_height),
+        ):
+            safety_form.addRow(label, control)
+            self.chk_ppe.toggled.connect(control.setEnabled)
+            control.setEnabled(False)
+        controls.addWidget(safety_group)
+
         # pose + smoothing
         pg = QGroupBox("Pose & smoothing")
         pform = QFormLayout(pg)
@@ -512,7 +543,7 @@ class AdminWindow(QWidget):
             if secs >= start_secs and (secs - start_secs) <= total_s:
                 secs = secs - start_secs
         frame = int(round(min(max(0, secs), total_s) * fps))
-        slider.setValue(min(frame, self.total_frames - 1))
+        slider.setValue(min(frame, slider.maximum()))
 
     def _frame_time_str(self, frame_idx: int) -> str:
         """'H:MM:SS elapsed  (HH:MM:SS wall)' for a frame index."""
@@ -559,6 +590,9 @@ class AdminWindow(QWidget):
         jrow.addSpacing(12)
         jrow.addWidget(QLabel("end")); jrow.addWidget(self.jump_end)
         jrow.addWidget(btn_je)
+        btn_full = QPushButton("Full video")
+        btn_full.clicked.connect(self._select_full_range)
+        jrow.addWidget(btn_full)
         jbox = QWidget(); jbox.setLayout(jrow)
         rgl.addRow(jbox)
         rgl.addRow(self.lbl_range)
@@ -566,7 +600,7 @@ class AdminWindow(QWidget):
 
         # controls
         ctl = QHBoxLayout()
-        self.chk_write = QCheckBox("Write annotated.mp4"); self.chk_write.setChecked(True)
+        self.chk_write = QCheckBox("Write annotated video"); self.chk_write.setChecked(True)
         self.btn_run = QPushButton("Run analysis")
         self.btn_run.clicked.connect(self.run_analysis)
         self.btn_stop = QPushButton("Stop"); self.btn_stop.setEnabled(False)
@@ -602,10 +636,17 @@ class AdminWindow(QWidget):
         self.tbl_summary.setModel(self.model_summary)
         self.tbl_events = QTableView(); self.model_events = DataFrameModel()
         self.tbl_events.setModel(self.model_events)
-        for t in (self.tbl_summary, self.tbl_events):
+        self.tbl_safety = QTableView()
+        self.model_safety = DataFrameModel()
+        self.tbl_safety.setModel(self.model_safety)
+        self.tbl_safety.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.tbl_safety.verticalHeader().hide()
+        for t in (self.tbl_summary, self.tbl_events, self.tbl_safety):
             t.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.result_tabs.addTab(self.tbl_summary, "Track summary")
         self.result_tabs.addTab(self.tbl_events, "Events")
+        self.safety_tab_index = self.result_tabs.addTab(self.tbl_safety, "Safety")
+        self.result_tabs.setTabVisible(self.safety_tab_index, False)
         rp.addWidget(self.result_tabs)
         self.lbl_out = QLabel("")
         self.lbl_out.setWordWrap(True)
@@ -653,10 +694,10 @@ class AdminWindow(QWidget):
         self.lbl_video.setText(
             f"{Path(path).name}\n{wpx}x{hpx} @ {fps:.1f}fps, "
             f"{self.total_frames} frames ({dur_str}){wall_str}")
-        for s in (self.frame_slider, self.range_start, self.range_end):
+        for s in (self.frame_slider, self.range_start):
             s.setMaximum(max(0, self.total_frames - 1))
-        self.range_start.setValue(0)
-        self.range_end.setValue(self.total_frames - 1)
+        self.range_end.setMaximum(self.total_frames)
+        self._select_full_range()
         return fps, wpx, hpx
 
     def _remember_video(self, path: str):
@@ -732,6 +773,12 @@ class AdminWindow(QWidget):
         self.chk_tiled.setChecked(t.tiled_detection)
         self.chk_reconcile.setChecked(p.reconcile.enabled)
         self._select_weights(self.cb_model, p.model_weights)
+        self.chk_ppe.setChecked(p.ppe.enabled)
+        self.ed_ppe_weights.setText(p.ppe.weights)
+        self.sp_helmet_missing.setValue(p.ppe.helmet_missing_conf)
+        self.sp_vest_missing.setValue(p.ppe.vest_missing_conf)
+        self.sp_ppe_confirmation.setValue(p.ppe.confirm_seconds)
+        self.sp_ppe_height.setValue(p.ppe.min_person_height_px)
         # pose + smoothing
         self.chk_pose.setChecked(p.pose.enabled)
         self._select_weights(self.cb_pose_model, p.pose.pose_weights)
@@ -748,10 +795,9 @@ class AdminWindow(QWidget):
         # tabs
         self.poses_tab.set_rules([PoseRule.from_dict(r) for r in p.pose.rules])
         self.priority_tab.set_all(p.priority, p.classification)
-        if p.process_range.start_frame:
-            self.range_start.setValue(p.process_range.start_frame)
-        if p.process_range.end_frame >= 0:
-            self.range_end.setValue(p.process_range.end_frame)
+        self.range_start.setValue(p.process_range.start_frame)
+        self.range_end.setValue(p.process_range.end_frame if p.process_range.end_frame >= 0
+                                else self.range_end.maximum())
 
     def seek_frame(self, idx):
         """Queue a seek. Dragging the slider fires this continuously, so the
@@ -781,6 +827,10 @@ class AdminWindow(QWidget):
         ok, frame = self._seek_cap.read()
         if ok:
             self.canvas.set_frame(frame)
+
+    def _select_full_range(self):
+        self.range_start.setValue(0)
+        self.range_end.setValue(self.range_end.maximum())
 
     def _range_changed(self):
         s, e = self.range_start.value(), self.range_end.value()
@@ -815,6 +865,12 @@ class AdminWindow(QWidget):
         # the pipeline then reuses the one loaded model instead of a second.
         p.model_weights = self.cb_model.currentData()
         p.phone_model_weights = p.model_weights
+        p.ppe.enabled = self.chk_ppe.isChecked()
+        p.ppe.weights = self.ed_ppe_weights.text().strip() or profile.PPEConfig().weights
+        p.ppe.helmet_missing_conf = self.sp_helmet_missing.value()
+        p.ppe.vest_missing_conf = self.sp_vest_missing.value()
+        p.ppe.confirm_seconds = self.sp_ppe_confirmation.value()
+        p.ppe.min_person_height_px = self.sp_ppe_height.value()
         # pose settings + rules
         p.pose.enabled = self.chk_pose.isChecked()
         p.pose.pose_weights = self.cb_pose_model.currentData()
@@ -912,6 +968,32 @@ class AdminWindow(QWidget):
             self.model_events.setDataFrame(pd.read_csv(res["events"]))
         except Exception:
             pass
+        self.result_tabs.setTabVisible(self.safety_tab_index, bool(res.get("ppe_summary")))
+        self.btn_report.setText("Open safety dashboard" if res.get("ppe_summary") else "Open report")
+        if res.get("ppe_summary"):
+            labels = {
+                "coverage_pct": "Coverage",
+                "worn_pct_of_verified": "Worn when verifiable",
+                "worn_person_seconds": "Worn person-time (s)",
+                "missing_person_seconds": "Missing person-time (s)",
+                "unverified_person_seconds": "Unverified person-time (s)",
+                "missing_episodes": "Missing episodes",
+                "tracks_with_missing": "Tracks flagged",
+            }
+            safety = pd.read_csv(res["ppe_summary"]).set_index("gear")
+            for col in safety:
+                fmt = ".1f" if col.endswith("_seconds") else ".0f"
+                suffix = ""
+                if "_pct" in col:
+                    fmt, suffix = ".1f", "%"
+                safety[col] = safety[col].map(
+                    lambda value: "—" if pd.isna(value) else f"{value:{fmt}}{suffix}")
+            safety = safety.T
+            safety = (safety.rename(index=labels, columns=str.title)
+                      .rename_axis("Metric").reset_index())
+            self.model_safety.setDataFrame(safety)
+            self.tbl_safety.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
+            self.result_tabs.setCurrentIndex(self.safety_tab_index)
         self._last_report = res.get("report")
         self.btn_report.setEnabled(bool(self._last_report))
         self._last_output_dir = res.get("output_dir")
